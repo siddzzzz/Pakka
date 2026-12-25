@@ -1,135 +1,190 @@
-import { RefreshCw } from 'lucide-react'
-import type { TelemetrySummary } from '../types'
+import { ChevronDown, Loader2, Play, RefreshCw, Volume2 } from 'lucide-react'
+import { useState } from 'react'
+import { api } from '../api'
+import type { DebriefResponse, LanguageInfo, TelemetrySummary } from '../types'
+import { playBase64Audio } from '../utils/audio'
 
 interface Props {
   telemetry: TelemetrySummary | null
+  languages: LanguageInfo[]
+  defaultLang: string
   onRefresh: () => void
 }
 
-export function SarvamStackView({ telemetry, onRefresh }: Props) {
+export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }: Props) {
+  const [lang, setLang] = useState(defaultLang)
+  const [useClone, setUseClone] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [debrief, setDebrief] = useState<DebriefResponse | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [showTech, setShowTech] = useState(true)
+
+  async function handleGenerateDebrief() {
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await api.generateDebrief(lang, useClone)
+      setDebrief(res)
+      if (res.audio_base64) playBase64Audio(res.audio_base64, res.audio_format || 'wav')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not generate debrief')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1440px] flex-col overflow-y-auto bg-black p-5 space-y-6">
-      {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#262626] pb-4">
-        <div>
-          <h2 className="font-mono text-sm font-bold uppercase tracking-[0.14em] text-white">
-            Sarvam AI Stack · All 11 Products
-          </h2>
-          <p className="mt-1 text-xs text-[#737373]">
-            Live call counts and average latencies captured directly from the official Python SDKs.
-          </p>
+    <div className="space-y-5">
+      {/* Card 1: Nightly Spoken Debrief */}
+      <section className="animate-slide-up rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft sm:p-6">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+              <Volume2 className="h-3.5 w-3.5" /> Spoken Summary
+            </div>
+            <h2 className="mt-2 text-lg font-bold tracking-tight text-[#18181B]">9 PM Daily Debrief</h2>
+            <p className="mt-0.5 text-xs text-[#71717A]">
+              Listen to a warm 30-second recap of what you locked, who owes you, and what got filtered out.
+            </p>
+          </div>
         </div>
-        <button
-          onClick={onRefresh}
-          className="flex items-center gap-1.5 border border-[#262626] bg-[#111111] px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider text-white hover:border-white"
-        >
-          <RefreshCw className="h-3 w-3" /> Refresh
-        </button>
-      </div>
 
-      {!telemetry ? (
-        <div className="py-16 text-center font-mono text-xs text-[#737373]">Loading Sarvam telemetry…</div>
-      ) : (
-        <>
-          {/* Summary Strip */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="border border-[#262626] bg-[#0C0C0C] p-4">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-[#737373]">Products Active Live</div>
-              <div className="mt-1 font-mono text-3xl font-bold tabular-nums text-[#10B981]">
-                {telemetry.active_products}
-                <span className="text-base text-[#525252]"> / {telemetry.total_products}</span>
-              </div>
-            </div>
-            <div className="border border-[#262626] bg-[#0C0C0C] p-4">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-[#737373]">Total SDK Calls</div>
-              <div className="mt-1 font-mono text-3xl font-bold tabular-nums text-white">{telemetry.total_calls}</div>
-            </div>
-            <div className="border border-[#262626] bg-[#0C0C0C] p-4">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-[#737373]">Indian Languages Wired</div>
-              <div className="mt-1 font-mono text-3xl font-bold tabular-nums text-white">
-                10<span className="text-base text-[#525252]"> + EN</span>
-              </div>
-            </div>
-          </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2.5">
+          <select
+            value={lang}
+            onChange={(e) => setLang(e.target.value)}
+            className="rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-[#18181B] outline-none"
+          >
+            {languages.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.native} ({l.name})
+              </option>
+            ))}
+          </select>
 
-          {/* 11-Product Grid */}
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {telemetry.products.map((p) => {
-              const live = p.calls > 0
-              return (
-                <div
-                  key={p.id}
-                  className={`border p-4 ${live ? 'border-[#10B981]/50 bg-[#0E0E0E]' : 'border-[#262626] bg-[#0A0A0A]'}`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`h-2 w-2 rounded-full ${
-                          p.last_status === 'ok'
-                            ? 'bg-[#10B981]'
-                            : p.last_status === 'fallback'
-                              ? 'bg-[#F59E0B]'
-                              : p.last_status === 'error'
-                                ? 'bg-[#EF4444]'
-                                : 'bg-[#525252]'
-                        }`}
-                      />
-                      <span className="text-sm font-bold text-white">{p.name}</span>
-                      <span className="border border-[#262626] px-1.5 py-0.5 font-mono text-[9px] uppercase text-[#737373]">
-                        {p.layer}
-                      </span>
-                    </div>
-                    <span
-                      className={`font-mono text-[10px] uppercase tabular-nums ${
-                        live ? 'text-[#10B981]' : 'text-[#525252]'
-                      }`}
-                    >
-                      {live ? `LIVE · ${p.calls}× · ${p.avg_latency_ms}ms` : 'WIRED · READY'}
-                    </span>
-                  </div>
-                  <p className="mt-2 text-xs leading-relaxed text-[#A3A3A3]">{p.role}</p>
-                  <p className="mt-2 font-mono text-[10px] text-[#525252]">{p.file}</p>
+          <label className="flex cursor-pointer items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-[#52525B]">
+            <input
+              type="checkbox"
+              checked={useClone}
+              onChange={(e) => setUseClone(e.target.checked)}
+              className="accent-[#18181B]"
+            />
+            My cloned voice
+          </label>
+
+          <button
+            onClick={handleGenerateDebrief}
+            disabled={loading}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-[#18181B] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-zinc-800 active:scale-95 disabled:opacity-50"
+          >
+            {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+            {loading ? 'Preparing…' : 'Play Recap'}
+          </button>
+        </div>
+
+        {error && (
+          <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</div>
+        )}
+
+        {debrief && (
+          <div className="mt-4 space-y-3 border-t border-[#F0EDE8] pt-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[
+                { label: 'Locked', value: debrief.stats.locked, cls: 'text-emerald-600' },
+                { label: 'Owed to you', value: debrief.stats.inbound, cls: 'text-[#18181B]' },
+                { label: 'Filtered', value: debrief.stats.fillers_blocked, cls: 'text-[#71717A]' },
+                { label: 'Conflicts', value: debrief.stats.collisions, cls: debrief.stats.collisions > 0 ? 'text-rose-600' : 'text-[#71717A]' },
+              ].map((s) => (
+                <div key={s.label} className="rounded-2xl bg-[#FAF9F6] p-3 text-center">
+                  <div className={`text-2xl font-bold tabular-nums ${s.cls}`}>{s.value}</div>
+                  <div className="mt-0.5 text-[10px] font-medium text-[#71717A]">{s.label}</div>
                 </div>
-              )
-            })}
-          </div>
-
-          {/* Recent SDK Trace */}
-          {telemetry.recent_events.length > 0 && (
-            <div className="space-y-2">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-[#737373]">
-                Recent SDK Call Trace
-              </div>
-              <div className="divide-y divide-[#1A1A1A] border border-[#262626] bg-[#080808]">
-                {telemetry.recent_events.slice(0, 15).map((ev) => (
-                  <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[11px]">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="tabular-nums text-[#525252]">{ev.timestamp_ist.slice(11, 19)}</span>
-                      <span className="font-semibold text-white">{ev.product}</span>
-                      <span className="text-[#525252]">/</span>
-                      <span className="truncate text-[#A3A3A3]">{ev.operation}</span>
-                    </div>
-                    <div className="flex items-center gap-3 tabular-nums">
-                      <span
-                        className={
-                          ev.status === 'ok'
-                            ? 'text-[#10B981]'
-                            : ev.status === 'fallback'
-                              ? 'text-[#F59E0B]'
-                              : 'text-[#EF4444]'
-                        }
-                      >
-                        {ev.status.toUpperCase()}
-                      </span>
-                      <span className="text-[#737373]">{ev.latency_ms}ms</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              ))}
             </div>
-          )}
-        </>
-      )}
+
+            {debrief.audio_base64 && (
+              <audio
+                controls
+                className="w-full"
+                src={`data:${debrief.audio_format === 'mp3' ? 'audio/mpeg' : 'audio/wav'};base64,${debrief.audio_base64}`}
+              />
+            )}
+
+            <p className="whitespace-pre-wrap rounded-2xl bg-[#FAF9F6] p-3.5 text-xs leading-relaxed text-[#27272A]">
+              {debrief.summary_markdown}
+            </p>
+          </div>
+        )}
+      </section>
+
+      {/* Card 2: Under the Hood (Sarvam AI Stack) */}
+      <section className="overflow-hidden rounded-3xl border border-[#EAE7E1] bg-white shadow-soft">
+        <div className="flex items-center justify-between gap-3 px-5 py-4">
+          <button onClick={() => setShowTech((v) => !v)} className="flex flex-1 items-center justify-between text-left">
+            <div>
+              <h2 className="text-sm font-bold text-[#18181B]">Under the Hood · Sarvam AI</h2>
+              <p className="text-xs text-[#71717A]">
+                {telemetry
+                  ? `${telemetry.active_products} of ${telemetry.total_products} products active · ${telemetry.total_calls} live calls`
+                  : 'Loading live stats…'}
+              </p>
+            </div>
+            <ChevronDown
+              className={`mr-2 h-4 w-4 text-[#A1A1AA] transition-transform duration-200 ${showTech ? 'rotate-180' : ''}`}
+            />
+          </button>
+          <button
+            onClick={onRefresh}
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#EAE7E1] text-[#71717A] transition hover:text-[#18181B] active:scale-90"
+            title="Refresh stats"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {showTech && telemetry && (
+          <div className="space-y-3 border-t border-[#F0EDE8] bg-[#FAF9F6]/60 p-4">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {telemetry.products.map((p) => {
+                const live = p.calls > 0
+                return (
+                  <div
+                    key={p.id}
+                    className={`rounded-2xl border p-3 ${
+                      live ? 'border-emerald-200 bg-white' : 'border-[#EAE7E1] bg-white/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            p.last_status === 'ok'
+                              ? 'bg-emerald-500'
+                              : p.last_status === 'fallback'
+                                ? 'bg-amber-400'
+                                : p.last_status === 'error'
+                                  ? 'bg-rose-500'
+                                  : 'bg-zinc-300'
+                          }`}
+                        />
+                        <span className="text-xs font-bold text-[#18181B]">{p.name}</span>
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
+                          live ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-500'
+                        }`}
+                      >
+                        {live ? `${p.calls}× · ${p.avg_latency_ms}ms` : 'Ready'}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-[#71717A]">{p.role}</p>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   )
 }

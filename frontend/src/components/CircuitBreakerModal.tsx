@@ -1,4 +1,4 @@
-import { AlertTriangle, Send, Volume2, X } from 'lucide-react'
+import { Send, Volume2, X, Zap } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Commitment } from '../types'
@@ -13,11 +13,9 @@ interface Props {
 
 export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdated }: Props) {
   const [secondsLeft, setSecondsLeft] = useState(60)
-  const [openingLine, setOpeningLine] = useState('Initializing Sarvam Voice Agent sprint…')
+  const [openingLine, setOpeningLine] = useState('Starting a quick 60-second focus nudge…')
   const [audioB64, setAudioB64] = useState<string | null>(null)
   const [audioFmt, setAudioFmt] = useState('wav')
-  const [ttsEngine, setTtsEngine] = useState('bulbul')
-  const [agentMode, setAgentMode] = useState('samvaad_browser_session')
   const [replyText, setReplyText] = useState('')
   const [userDraft, setUserDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -32,13 +30,11 @@ export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdat
         setOpeningLine(res.opening_line)
         setAudioB64(res.audio_base64)
         setAudioFmt(res.audio_format || 'wav')
-        setTtsEngine(res.tts_engine)
-        setAgentMode(res.agent_mode)
         if (res.audio_base64) playBase64Audio(res.audio_base64, res.audio_format || 'wav')
       })
       .catch((err) => {
         if (!active) return
-        setOpeningLine(`Circuit Breaker armed. Start with 2 rough lines right now. (${err.message})`)
+        setOpeningLine(`Let's break the loop! Just write 2 rough lines below to get moving. (${err.message})`)
       })
     return () => {
       active = false
@@ -46,9 +42,7 @@ export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdat
   }, [commitment.id, languageCode])
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setSecondsLeft((s) => (s > 0 ? s - 1 : 0))
-    }, 1000)
+    const timer = setInterval(() => setSecondsLeft((s) => (s > 0 ? s - 1 : 0)), 1000)
     return () => clearInterval(timer)
   }, [])
 
@@ -70,86 +64,81 @@ export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdat
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4">
-      <div className="w-full max-w-xl border-2 border-[#EF4444] bg-[#0A0A0A]">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#EF4444]/60 bg-[#EF4444]/10 px-4 py-3">
-          <div className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-[0.14em] text-[#EF4444]">
-            <AlertTriangle className="h-4 w-4" />
-            <span>Circuit Breaker • Reschedule Refused</span>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+      <div className="animate-sheet-up w-full max-w-lg overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
+        <div className="flex items-center justify-between bg-rose-50 px-5 py-4">
+          <div className="flex items-center gap-2 text-sm font-bold text-rose-700">
+            <Zap className="h-4 w-4 fill-current" />
+            <span>60-Second Reset</span>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="border border-[#EF4444] px-2 py-0.5 font-mono text-sm font-bold tabular-nums text-[#EF4444]">
+          <div className="flex items-center gap-2.5">
+            <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-sm font-bold tabular-nums text-rose-600 shadow-sm">
               00:{String(secondsLeft).padStart(2, '0')}
             </span>
-            <button onClick={onClose} className="text-[#A3A3A3] hover:text-white" aria-label="Close">
+            <button onClick={onClose} className="rounded-full p-1 text-rose-400 hover:bg-rose-100 hover:text-rose-700">
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* Body */}
         <div className="space-y-4 p-5">
           <div>
-            <p className="font-mono text-[10px] uppercase tracking-wider text-[#737373]">
-              Deferred {commitment.deferral_count}× • Loop Risk {Math.round(commitment.deferral_risk_prob * 100)}% •{' '}
-              {agentMode.toUpperCase()} • {ttsEngine.toUpperCase()}
+            <p className="text-xs font-medium text-[#71717A]">
+              You put this off {commitment.deferral_count} times — let’s just start it together.
             </p>
-            <h2 className="mt-1 text-lg font-bold text-white">{commitment.title}</h2>
+            <h2 className="mt-1 text-lg font-bold text-[#18181B]">{commitment.title}</h2>
           </div>
 
-          <div className="border border-[#262626] bg-[#111111] p-3.5">
-            <div className="flex items-start justify-between gap-3">
-              <p className="text-sm leading-relaxed text-white">{openingLine}</p>
-              {audioB64 && (
-                <button
-                  onClick={() => playBase64Audio(audioB64, audioFmt)}
-                  className="shrink-0 border border-[#262626] p-1.5 text-[#EF4444] hover:border-[#EF4444]"
-                  title="Replay voice callout"
-                >
-                  <Volume2 className="h-4 w-4" />
-                </button>
-              )}
-            </div>
+          <div className="flex items-start justify-between gap-3 rounded-2xl bg-[#FAF9F6] p-4">
+            <p className="text-sm leading-relaxed text-[#27272A]">{openingLine}</p>
+            {audioB64 && (
+              <button
+                onClick={() => playBase64Audio(audioB64, audioFmt)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-rose-600 shadow-sm hover:bg-rose-50"
+                title="Replay voice nudge"
+              >
+                <Volume2 className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
           {replyText && (
-            <div className="border border-[#10B981]/60 bg-[#10B981]/10 p-3 text-sm text-[#D1FAE5]">{replyText}</div>
+            <div className="rounded-2xl bg-emerald-50 p-3.5 text-sm text-emerald-900">{replyText}</div>
           )}
 
           {unlocked ? (
-            <div className="flex items-center justify-between border border-[#10B981] bg-[#10B981]/10 px-3 py-2 font-mono text-xs text-[#10B981]">
-              <span>LOOP BROKEN — DRAFT HANDED OFF TO COWORK</span>
-              <button onClick={onClose} className="border border-[#10B981] px-2.5 py-1 text-black bg-[#10B981] font-semibold">
+            <div className="flex items-center justify-between rounded-2xl bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-700">
+              <span>Awesome — draft saved to your card!</span>
+              <button
+                onClick={onClose}
+                className="rounded-full bg-emerald-600 px-3.5 py-1.5 text-white hover:bg-emerald-700"
+              >
                 Done
               </button>
             </div>
           ) : (
-            <div className="space-y-2.5">
-              <label className="block font-mono text-[10px] uppercase tracking-wider text-[#A3A3A3]">
-                Give me 2 rough lines right now (no perfection required):
-              </label>
+            <div className="space-y-3">
               <textarea
                 rows={3}
                 value={userDraft}
                 onChange={(e) => setUserDraft(e.target.value)}
-                placeholder="e.g. Hey Rohan, sharing the draft deck now — will polish slides 4-5 tonight."
-                className="w-full border border-[#262626] bg-black p-2.5 text-sm text-white outline-none focus:border-[#EF4444]"
+                placeholder="Write 2 rough lines right now — doesn't need to be perfect…"
+                className="w-full rounded-2xl border border-[#EAE7E1] bg-[#FAF9F6] p-3 text-sm text-[#18181B] outline-none focus:border-[#18181B] focus:bg-white"
               />
               <div className="flex flex-wrap justify-end gap-2">
                 <button
                   disabled={sending || !userDraft.trim()}
                   onClick={() => handleSend(false)}
-                  className="flex items-center gap-1.5 border border-[#262626] bg-[#111111] px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider text-white hover:border-white disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-white px-4 py-2 text-xs font-semibold text-[#18181B] hover:bg-zinc-50 disabled:opacity-40"
                 >
-                  <Send className="h-3.5 w-3.5" /> Coach Me
+                  <Send className="h-3.5 w-3.5" /> Help polish
                 </button>
                 <button
                   disabled={sending || !userDraft.trim()}
                   onClick={() => handleSend(true)}
-                  className="flex items-center gap-1.5 border border-[#10B981] bg-[#10B981] px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-black hover:bg-[#059669] disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
                 >
-                  Break Loop &amp; Send to Cowork
+                  Break Loop &amp; Save
                 </button>
               </div>
             </div>

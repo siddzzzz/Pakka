@@ -1,13 +1,14 @@
 import {
-  AlertTriangle,
+  AlertCircle,
   CalendarPlus,
   Check,
-  Clock,
-  Cpu,
+  ChevronDown,
   Download,
   Languages,
-  MessageSquare,
+  MessageCircle,
   RotateCcw,
+  Sparkles,
+  User,
   Zap,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -17,8 +18,8 @@ interface Props {
   commitments: Commitment[]
   languages: LanguageInfo[]
   selectedLang: string
-  onComplete: (id: string) => void
   onConfirm?: (id: string) => void
+  onComplete: (id: string) => void
   onDefer: (id: string) => void
   onTranslate: (id: string, lang: string) => void
   onOpenCircuitBreaker: (c: Commitment) => void
@@ -44,7 +45,7 @@ function formatTimeIST(iso?: string | null): string {
   if (Number.isNaN(dt.getTime())) return iso
   return dt.toLocaleTimeString('en-IN', {
     timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
+    hour: 'numeric',
     minute: '2-digit',
     hour12: true,
   })
@@ -54,35 +55,36 @@ export function CalendarView({
   commitments,
   languages,
   selectedLang,
-  onComplete,
   onConfirm,
+  onComplete,
   onDefer,
   onTranslate,
   onOpenCircuitBreaker,
   onVerify,
 }: Props) {
   const days = useMemo(() => {
-    const out: Array<{ key: string; weekday: string; dayNum: string; month: string }> = []
+    const out: Array<{ key: string; weekday: string; dayNum: string; fullLabel: string }> = []
     const base = new Date()
     for (let i = 0; i < 7; i++) {
       const d = new Date(base.getTime() + i * 86400000)
       const key = getISTDateKey(d)
       const weekday =
         i === 0
-          ? 'TODAY'
+          ? 'Today'
           : i === 1
-            ? 'TMRW'
-            : d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short' }).toUpperCase()
-      const dayNum = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit' })
-      const month = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'short' }).toUpperCase()
-      out.push({ key, weekday, dayNum, month })
+            ? 'Tmrw'
+            : d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short' })
+      const dayNum = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric' })
+      const fullLabel =
+        i === 0
+          ? 'Today'
+          : i === 1
+            ? 'Tomorrow'
+            : d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', month: 'short', day: 'numeric' })
+      out.push({ key, weekday, dayNum, fullLabel })
     }
     return out
   }, [])
-
-  const [selectedDay, setSelectedDay] = useState(days[0].key)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [translateLang, setTranslateLang] = useState(selectedLang)
 
   const byDay = useMemo(() => {
     const map: Record<string, Commitment[]> = {}
@@ -114,48 +116,224 @@ export function CalendarView({
     return days[0].key
   }, [days, byDay.map])
 
-  const effectiveSelectedDay = (byDay.map[selectedDay] || []).length > 0 ? selectedDay : firstPopulatedDay
-  const dayItems = byDay.map[effectiveSelectedDay] || []
-  const activeItem =
-    commitments.find((c) => c.id === selectedId) || dayItems[0] || byDay.unscheduled[0] || null
+  const [selectedDay, setSelectedDay] = useState<string | null>(null)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [translateLang, setTranslateLang] = useState(selectedLang)
+
+  const activeDayKey = selectedDay ?? firstPopulatedDay
+  const activeDayObj = days.find((d) => d.key === activeDayKey) || days[0]
+  const dayItems = byDay.map[activeDayKey] || []
+
+  function renderTimelineCard(c: Commitment, idx: number) {
+    const isOpen = expandedId === c.id
+    const isSoft = c.status === 'soft_maybe'
+    const hasConflict = Boolean(c.collision_with_id)
+    const isCircuit = c.deferral_count >= 2
+
+    return (
+      <article
+        key={c.id}
+        style={{ animationDelay: `${idx * 40}ms` }}
+        className={`animate-slide-up overflow-hidden rounded-2xl border bg-white shadow-sm transition-all ${
+          isCircuit || hasConflict
+            ? 'border-rose-300'
+            : isSoft
+              ? 'border-amber-200'
+              : 'border-[#EAE7E1]'
+        }`}
+      >
+        <button
+          onClick={() => setExpandedId(isOpen ? null : c.id)}
+          className="flex w-full items-center gap-3.5 p-4 text-left"
+        >
+          <div className="flex w-16 shrink-0 flex-col items-start">
+            <span className="text-xs font-bold tabular-nums text-[#18181B]">{formatTimeIST(c.due_iso)}</span>
+            <span
+              className={`mt-0.5 text-[10px] font-semibold ${
+                c.direction === 'outbound' ? 'text-emerald-600' : 'text-[#71717A]'
+              }`}
+            >
+              {c.direction === 'outbound' ? 'You owe' : 'Owed'}
+            </span>
+          </div>
+
+          <div className="h-9 w-0.5 shrink-0 rounded-full bg-[#EAE7E1]" />
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="truncate text-[15px] font-semibold text-[#18181B]">{c.title}</span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[#71717A]">
+              {c.counterparty && (
+                <span className="inline-flex items-center gap-1">
+                  <User className="h-3 w-3" /> {c.counterparty}
+                </span>
+              )}
+              {isSoft && (
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                  Maybe
+                </span>
+              )}
+              {hasConflict && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-600">
+                  <AlertCircle className="h-3 w-3" /> Conflict
+                </span>
+              )}
+              {isCircuit && (
+                <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                  2× delayed
+                </span>
+              )}
+            </div>
+          </div>
+
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-[#A1A1AA] transition-transform duration-200 ${
+              isOpen ? 'rotate-180 text-[#18181B]' : ''
+            }`}
+          />
+        </button>
+
+        {isOpen && (
+          <div className="space-y-3 border-t border-[#F0EDE8] bg-[#FAF9F6]/70 px-4 py-3.5">
+            {c.cowork_draft_text && (
+              <p className="whitespace-pre-wrap rounded-xl border border-[#EAE7E1] bg-white p-3 text-xs leading-relaxed text-[#27272A]">
+                {c.cowork_draft_text}
+              </p>
+            )}
+
+            {c.cowork_draft_localized && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
+                  {c.localized_lang}
+                </span>
+                <p className="mt-1 whitespace-pre-wrap">{c.cowork_draft_localized}</p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isSoft && onConfirm ? (
+                <button
+                  onClick={() => onConfirm(c.id)}
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-600 active:scale-95"
+                >
+                  <Check className="h-3.5 w-3.5" /> Lock It
+                </button>
+              ) : (
+                <button
+                  onClick={() => onComplete(c.id)}
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 active:scale-95"
+                >
+                  <Check className="h-3.5 w-3.5" /> Done
+                </button>
+              )}
+
+              {c.gcal_url && (
+                <a
+                  href={c.gcal_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#18181B]"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" /> GCal
+                </a>
+              )}
+              {c.ics_payload && (
+                <a
+                  href={`/api/commitments/${c.id}/ics`}
+                  download={`pakka-${c.id}.ics`}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B]"
+                >
+                  <Download className="h-3.5 w-3.5" /> .ics
+                </a>
+              )}
+              {c.whatsapp_url && (
+                <a
+                  href={c.whatsapp_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-700"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" /> WA
+                </a>
+              )}
+              <button
+                onClick={() => onDefer(c.id)}
+                className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B] hover:text-rose-600"
+              >
+                <RotateCcw className="h-3 w-3" /> Defer
+              </button>
+              <button
+                onClick={() => onOpenCircuitBreaker(c)}
+                className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B] hover:text-rose-600"
+              >
+                <Zap className="h-3 w-3" /> 60s
+              </button>
+              <button
+                onClick={() => onVerify(c)}
+                className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#71717A]"
+              >
+                <Sparkles className="h-3 w-3" /> Check
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 pt-0.5">
+              <select
+                value={translateLang}
+                onChange={(e) => setTranslateLang(e.target.value)}
+                className="rounded-full border border-[#EAE7E1] bg-white px-2.5 py-1 text-[11px] outline-none"
+              >
+                {languages.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.native}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={() => onTranslate(c.id, translateLang)}
+                className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181B]"
+              >
+                <Languages className="h-3 w-3" /> Translate
+              </button>
+            </div>
+          </div>
+        )}
+      </article>
+    )
+  }
 
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1440px] flex-col overflow-hidden bg-black">
-      {/* 7-Day IST Strip */}
-      <div className="grid grid-cols-7 border-b border-[#262626] bg-[#080808]">
+    <div className="space-y-5">
+      {/* Scrollable 7-Day Pill Strip */}
+      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
         {days.map((d) => {
           const items = byDay.map[d.key] || []
-          const hasCollision = items.some((c) => Boolean(c.collision_with_id) || c.deferral_count >= 2)
-          const active = effectiveSelectedDay === d.key
+          const hasConflict = items.some((c) => Boolean(c.collision_with_id) || c.deferral_count >= 2)
+          const active = activeDayKey === d.key
           return (
             <button
               key={d.key}
               onClick={() => {
                 setSelectedDay(d.key)
-                setSelectedId(null)
+                setExpandedId(null)
               }}
-              className={`flex flex-col items-center gap-1 border-r border-[#262626] px-2 py-3 transition last:border-r-0 ${
-                active ? 'bg-white text-black' : 'text-[#A3A3A3] hover:bg-[#111111] hover:text-white'
+              className={`flex min-w-[66px] shrink-0 flex-col items-center rounded-2xl border px-3 py-2.5 transition-all active:scale-95 ${
+                active
+                  ? 'border-[#18181B] bg-[#18181B] text-white shadow-sm'
+                  : 'border-[#EAE7E1] bg-white text-[#52525B] hover:border-zinc-300'
               }`}
             >
-              <span className={`font-mono text-[10px] tracking-widest ${active ? 'text-black/60' : 'text-[#737373]'}`}>
+              <span className={`text-[10px] font-semibold uppercase tracking-wide ${active ? 'text-white/70' : 'text-[#A1A1AA]'}`}>
                 {d.weekday}
               </span>
-              <span className="font-mono text-lg font-bold tabular-nums leading-none">{d.dayNum}</span>
-              <div className="flex items-center gap-1.5">
-                <span className={`font-mono text-[9px] ${active ? 'text-black/60' : 'text-[#525252]'}`}>{d.month}</span>
+              <span className="mt-0.5 text-lg font-bold tabular-nums leading-tight">{d.dayNum}</span>
+              <div className="mt-1 flex h-1.5 items-center gap-1">
                 {items.length > 0 && (
                   <span
-                    className={`px-1 font-mono text-[9px] font-bold tabular-nums ${
-                      hasCollision
-                        ? 'bg-[#EF4444] text-black'
-                        : active
-                          ? 'bg-black text-white'
-                          : 'bg-[#10B981]/20 text-[#10B981]'
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      hasConflict ? 'bg-rose-500' : active ? 'bg-emerald-400' : 'bg-emerald-500'
                     }`}
-                  >
-                    {items.length}
-                  </span>
+                  />
                 )}
               </div>
             </button>
@@ -163,261 +341,35 @@ export function CalendarView({
         })}
       </div>
 
-      {/* Main Split: Timeline (Left) + Detail Panel (Right) */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[1.2fr_1fr]">
-        {/* Day Schedule List */}
-        <div className="flex min-h-0 flex-col border-r border-[#262626] overflow-y-auto p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-white">
-              Schedule · {effectiveSelectedDay} (IST)
-            </h2>
-            <span className="font-mono text-[10px] uppercase tracking-wider text-[#737373]">
-              {dayItems.length} scheduled
-            </span>
-          </div>
-
-          {dayItems.length === 0 ? (
-            <div className="border border-dashed border-[#262626] p-8 text-center">
-              <p className="font-mono text-xs uppercase tracking-widest text-[#737373]">Clear Day</p>
-              <p className="mt-2 text-xs text-[#525252]">
-                No promises scheduled for {effectiveSelectedDay}. Speak a deadline or click Replay Day to populate your calendar.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {dayItems.map((c) => {
-                const isSelected = activeItem?.id === c.id
-                const isAlert = Boolean(c.collision_with_id) || c.deferral_count >= 2
-                return (
-                  <button
-                    key={c.id}
-                    onClick={() => setSelectedId(c.id)}
-                    className={`flex w-full items-stretch gap-3 border p-3 text-left transition ${
-                      isSelected
-                        ? 'border-white bg-[#141414]'
-                        : isAlert
-                          ? 'border-[#EF4444]/60 bg-[#0E0E0E] hover:border-[#EF4444]'
-                          : 'border-[#262626] bg-[#0C0C0C] hover:border-[#525252]'
-                    }`}
-                  >
-                    <div className="flex w-20 shrink-0 flex-col justify-center border-r border-[#262626] pr-3 font-mono">
-                      <span className="text-xs font-bold tabular-nums text-white">{formatTimeIST(c.due_iso)}</span>
-                      <span
-                        className={`mt-0.5 text-[9px] uppercase tracking-wider ${
-                          c.direction === 'outbound' ? 'text-[#10B981]' : 'text-[#A3A3A3]'
-                        }`}
-                      >
-                        {c.direction === 'outbound' ? 'YOU OWE' : 'OWED'}
-                      </span>
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="truncate text-sm font-semibold text-white">{c.title}</span>
-                        <div className="flex items-center gap-1.5 font-mono text-[9px] uppercase">
-                          {c.status === 'soft_maybe' && (
-                            <span className="border border-[#F59E0B]/70 bg-[#F59E0B]/10 px-1.5 py-0.5 text-[#F59E0B]">
-                              Maybe
-                            </span>
-                          )}
-                          {c.collision_with_id && (
-                            <span className="flex items-center gap-1 border border-[#EF4444] bg-[#EF4444]/10 px-1.5 py-0.5 text-[#EF4444]">
-                              <AlertTriangle className="h-2.5 w-2.5" /> Collision
-                            </span>
-                          )}
-                          {c.deferral_count > 0 && (
-                            <span
-                              className={`border px-1.5 py-0.5 ${
-                                c.deferral_count >= 2
-                                  ? 'border-[#EF4444] text-[#EF4444]'
-                                  : 'border-[#F59E0B]/60 text-[#F59E0B]'
-                              }`}
-                            >
-                              {c.deferral_count}× deferred
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <p className="mt-1 font-mono text-[10px] text-[#737373]">
-                        With: {c.counterparty || 'Self'} · Prism {Math.round(c.sincerity_prob * 100)}%
-                      </p>
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-          )}
-
-          {/* Unscheduled Section */}
-          {byDay.unscheduled.length > 0 && (
-            <div className="space-y-2 border-t border-[#262626] pt-4">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-[#737373]">
-                Anytime / Unscheduled ({byDay.unscheduled.length})
-              </div>
-              {byDay.unscheduled.map((c) => (
-                <button
-                  key={c.id}
-                  onClick={() => setSelectedId(c.id)}
-                  className={`flex w-full items-center justify-between border p-2.5 text-left text-xs transition ${
-                    activeItem?.id === c.id ? 'border-white bg-[#141414]' : 'border-[#262626] bg-[#0C0C0C]'
-                  }`}
-                >
-                  <span className="text-white">{c.title}</span>
-                  <span className="font-mono text-[10px] text-[#737373]">{c.counterparty || 'Self'}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Selected Commitment Inspector */}
-        <div className="overflow-y-auto bg-[#080808] p-5">
-          {!activeItem ? (
-            <div className="flex h-full items-center justify-center font-mono text-xs uppercase tracking-widest text-[#525252]">
-              Select a commitment to inspect
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div>
-                <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-wider">
-                  <span className={activeItem.direction === 'outbound' ? 'text-[#10B981]' : 'text-[#D4D4D4]'}>
-                    {activeItem.direction === 'outbound' ? 'You Owe (Outbound)' : 'Owed to You (Inbound)'}
-                  </span>
-                  <span className="text-[#525252]">·</span>
-                  <span className="text-[#737373]">{activeItem.counterparty || 'Self'}</span>
-                </div>
-                <h3 className="mt-1.5 text-lg font-bold text-white">{activeItem.title}</h3>
-                <div className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#A3A3A3]">
-                  <span className="flex items-center gap-1 border border-[#262626] px-2 py-0.5 tabular-nums">
-                    <Clock className="h-3 w-3" /> {formatTimeIST(activeItem.due_iso)}
-                  </span>
-                  <span className="border border-[#262626] px-2 py-0.5 tabular-nums">
-                    Prism {Math.round(activeItem.sincerity_prob * 100)}%
-                  </span>
-                  {activeItem.collision_with_id && (
-                    <span className="border border-[#EF4444] bg-[#EF4444]/10 px-2 py-0.5 text-[#EF4444]">
-                      Time Collision
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Action buttons */}
-              <div className="flex flex-wrap gap-2 font-mono text-[10px] uppercase tracking-wider">
-                {activeItem.status === 'soft_maybe' && onConfirm ? (
-                  <button
-                    onClick={() => onConfirm(activeItem.id)}
-                    className="flex items-center gap-1 border border-[#F59E0B] bg-[#F59E0B] px-3 py-1.5 font-semibold text-black hover:bg-[#D97706]"
-                  >
-                    <Check className="h-3.5 w-3.5" /> Lock It
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => onComplete(activeItem.id)}
-                    className="flex items-center gap-1 border border-[#10B981] bg-[#10B981] px-3 py-1.5 font-semibold text-black hover:bg-[#059669]"
-                  >
-                    <Check className="h-3.5 w-3.5" /> Mark Done
-                  </button>
-                )}
-                <button
-                  onClick={() => onDefer(activeItem.id)}
-                  className="flex items-center gap-1 border border-[#262626] bg-[#111111] px-2.5 py-1.5 text-[#D4D4D4] hover:border-[#EF4444] hover:text-[#EF4444]"
-                >
-                  <RotateCcw className="h-3 w-3" /> Defer
-                </button>
-                <button
-                  onClick={() => onOpenCircuitBreaker(activeItem)}
-                  className="flex items-center gap-1 border border-[#262626] bg-[#111111] px-2.5 py-1.5 text-[#D4D4D4] hover:border-[#EF4444] hover:text-[#EF4444]"
-                >
-                  <Zap className="h-3 w-3" /> 60s Sprint
-                </button>
-                <button
-                  onClick={() => onVerify(activeItem)}
-                  className="flex items-center gap-1 border border-[#262626] bg-[#111111] px-2.5 py-1.5 text-[#A3A3A3] hover:border-white hover:text-white"
-                >
-                  <Cpu className="h-3 w-3" /> Verify
-                </button>
-              </div>
-
-              {/* Export links */}
-              <div className="flex flex-wrap gap-2 border-y border-[#262626] py-3 font-mono text-[10px] uppercase tracking-wider">
-                {activeItem.gcal_url && (
-                  <a
-                    href={activeItem.gcal_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-1 border border-[#262626] px-2.5 py-1 text-white hover:border-white"
-                  >
-                    <CalendarPlus className="h-3 w-3" /> Google Calendar
-                  </a>
-                )}
-                {activeItem.ics_payload && (
-                  <a
-                    href={`/api/commitments/${activeItem.id}/ics`}
-                    download={`pakka-${activeItem.id}.ics`}
-                    className="flex items-center gap-1 border border-[#262626] px-2.5 py-1 text-white hover:border-white"
-                  >
-                    <Download className="h-3 w-3" /> Download .ics
-                  </a>
-                )}
-                {activeItem.whatsapp_url && (
-                  <a
-                    href={activeItem.whatsapp_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-1 border border-[#262626] px-2.5 py-1 text-[#10B981] hover:border-[#10B981]"
-                  >
-                    <MessageSquare className="h-3 w-3" /> WhatsApp Draft
-                  </a>
-                )}
-              </div>
-
-              {/* Cowork Draft + Mayura */}
-              <div className="space-y-2.5">
-                <div className="font-mono text-[10px] uppercase tracking-widest text-[#737373]">
-                  Cowork First-Mile Draft
-                </div>
-                <div className="border border-[#262626] bg-black p-3">
-                  <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[#E5E5E5]">
-                    {activeItem.cowork_draft_text || 'No draft generated yet.'}
-                  </pre>
-                </div>
-
-                {activeItem.cowork_draft_localized && (
-                  <div className="border border-[#10B981]/40 bg-[#10B981]/5 p-3">
-                    <div className="mb-1 font-mono text-[10px] uppercase tracking-wider text-[#10B981]">
-                      Mayura ({activeItem.localized_lang})
-                    </div>
-                    <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-white">
-                      {activeItem.cowork_draft_localized}
-                    </pre>
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2 pt-1">
-                  <select
-                    value={translateLang}
-                    onChange={(e) => setTranslateLang(e.target.value)}
-                    className="border border-[#262626] bg-black px-2 py-1 font-mono text-[10px] text-white outline-none"
-                  >
-                    {languages.map((l) => (
-                      <option key={l.code} value={l.code} className="bg-black">
-                        {l.native} ({l.code})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    onClick={() => onTranslate(activeItem.id, translateLang)}
-                    className="flex items-center gap-1 border border-[#262626] bg-[#111111] px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-white hover:border-white"
-                  >
-                    <Languages className="h-3 w-3" /> Translate Draft
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
+      {/* Selected Day Heading */}
+      <div className="flex items-center justify-between px-1">
+        <h2 className="text-base font-bold text-[#18181B]">{activeDayObj.fullLabel}</h2>
+        <span className="text-xs font-medium text-[#71717A]">
+          {dayItems.length} item{dayItems.length === 1 ? '' : 's'} · IST
+        </span>
       </div>
+
+      {/* Timeline List */}
+      {dayItems.length === 0 ? (
+        <div className="animate-slide-up rounded-3xl border border-dashed border-[#D6D3CD] bg-white/60 p-8 text-center">
+          <p className="text-sm font-semibold text-[#52525B]">Wide open day</p>
+          <p className="mt-1 text-xs text-[#A1A1AA]">
+            Speak a deadline or tap Demo in the top bar to see your schedule light up.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2.5">{dayItems.map((c, idx) => renderTimelineCard(c, idx))}</div>
+      )}
+
+      {/* Anytime / Unscheduled */}
+      {byDay.unscheduled.length > 0 && (
+        <div className="space-y-2.5 pt-2">
+          <h3 className="px-1 text-xs font-semibold uppercase tracking-wider text-[#A1A1AA]">
+            Anytime ({byDay.unscheduled.length})
+          </h3>
+          {byDay.unscheduled.map((c, idx) => renderTimelineCard(c, idx))}
+        </div>
+      )}
     </div>
   )
 }

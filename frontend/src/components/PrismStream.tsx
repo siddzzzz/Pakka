@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ShieldCheck } from 'lucide-react'
+import { ChevronDown, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import type { Utterance } from '../types'
 
@@ -6,133 +6,89 @@ interface Props {
   utterances: Utterance[]
 }
 
-function pct(v: number): string {
-  return `${Math.round(Math.max(0, Math.min(1, v)) * 100)}%`
-}
-
 export function PrismStream({ utterances }: Props) {
-  const [hideChatter, setHideChatter] = useState(false)
-  const [expandedChatter, setExpandedChatter] = useState<Record<string, boolean>>({})
+  const [open, setOpen] = useState(false)
 
-  const visible = hideChatter ? utterances.filter((u) => u.classification !== 'chatter') : utterances
   const chatterCount = utterances.filter((u) => u.classification === 'chatter').length
+  const fillerCount = utterances.filter((u) => u.classification === 'filler').length
+  const keptCount = utterances.filter((u) => u.classification === 'hard' || u.classification === 'soft').length
 
   return (
-    <section className="flex h-full min-h-0 flex-col border-r border-[#262626] bg-black">
-      <div className="flex items-center justify-between gap-2 border-b border-[#262626] px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-white">
-            What Pakka Heard
-          </span>
-          <span className="border border-[#262626] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#737373]">
-            {visible.length}
-          </span>
-        </div>
-
-        <button
-          onClick={() => setHideChatter((v) => !v)}
-          className={`border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider transition ${
-            hideChatter
-              ? 'border-white bg-white text-black'
-              : 'border-[#262626] text-[#737373] hover:border-[#525252] hover:text-white'
-          }`}
-        >
-          {hideChatter ? `Show Chat (${chatterCount})` : `Hide Chat (${chatterCount})`}
-        </button>
-      </div>
-
-      <div className="flex-1 space-y-2 overflow-y-auto p-3">
-        {visible.length === 0 ? (
-          <div className="flex h-64 flex-col items-center justify-center border border-dashed border-[#262626] p-6 text-center">
-            <p className="font-mono text-xs uppercase tracking-widest text-[#737373]">Quiet right now</p>
-            <p className="mt-2 max-w-xs text-xs text-[#525252]">
-              Click <span className="text-white">Replay Day</span>, type below, or start the mic. Casual chat is
-              ignored, polite filler is dropped, and real promises go to your ledger &amp; calendar.
-            </p>
+    <section className="overflow-hidden rounded-2xl border border-[#EAE7E1] bg-white shadow-sm">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[#FAF9F6]"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+            <ShieldCheck className="h-4 w-4" />
           </div>
-        ) : (
-          visible.map((u) => {
-            const isChatter = u.classification === 'chatter'
-            const isFiller = u.classification === 'filler' || u.classification === 'none'
-            const isHard = u.classification === 'hard'
-            const isSoft = u.classification === 'soft'
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-[#18181B]">
+              {utterances.length === 0
+                ? 'Activity & Privacy Filter'
+                : `Handled ${utterances.length} moment${utterances.length === 1 ? '' : 's'} quietly`}
+            </div>
+            <div className="truncate text-[11px] text-[#71717A]">
+              {utterances.length === 0
+                ? 'Audio is wiped right after transcription · 0 bytes saved'
+                : `${keptCount} kept · ${chatterCount} chat ignored · ${fillerCount} filler filtered · 0B saved`}
+            </div>
+          </div>
+        </div>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-[#A1A1AA] transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
 
-            if (isChatter) {
-              const open = Boolean(expandedChatter[u.id])
+      {open && (
+        <div className="space-y-2 border-t border-[#F0EDE8] bg-[#FAF9F6]/60 p-3">
+          {utterances.length === 0 ? (
+            <p className="py-3 text-center text-xs text-[#A1A1AA]">Nothing heard yet.</p>
+          ) : (
+            utterances.map((u) => {
+              const isChatter = u.classification === 'chatter'
+              const isFiller = u.classification === 'filler' || u.classification === 'none'
+              const isHard = u.classification === 'hard'
+
+              const pillCls = isHard
+                ? 'bg-emerald-50 text-emerald-700'
+                : u.classification === 'soft'
+                  ? 'bg-amber-50 text-amber-700'
+                  : 'bg-zinc-100 text-zinc-500'
+
+              const pillText = isHard
+                ? `${Math.round(u.prism_scores.hard * 100)}% Promise`
+                : u.classification === 'soft'
+                  ? `${Math.round(u.prism_scores.hard * 100)}% Maybe`
+                  : isChatter
+                    ? 'Chat ignored'
+                    : 'Filler filtered'
+
               return (
-                <div key={u.id} className="border border-[#1F1F1F] bg-[#080808]">
-                  <button
-                    onClick={() => setExpandedChatter((p) => ({ ...p, [u.id]: !p[u.id] }))}
-                    className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left font-mono text-[10px] text-[#525252] hover:text-[#A3A3A3]"
-                  >
-                    <span className="flex items-center gap-1.5 truncate">
-                      {open ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
-                      <span className="tabular-nums">{u.timestamp_ist.slice(11, 19)}</span>
-                      <span>· IGNORED: NORMAL CHAT</span>
+                <div
+                  key={u.id}
+                  className="animate-slide-up rounded-xl border border-[#EAE7E1] bg-white p-3"
+                >
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-mono text-[#A1A1AA] tabular-nums">
+                      {u.timestamp_ist.slice(11, 16)} IST · {u.stt_engine}
                     </span>
-                    <span className="shrink-0 text-[#404040]">0B SAVED</span>
-                  </button>
-                  {open && (
-                    <div className="border-t border-[#1A1A1A] px-3 py-2 text-xs text-[#737373]">{u.transcript_text}</div>
-                  )}
+                    <span className={`rounded-full px-2 py-0.5 font-semibold ${pillCls}`}>{pillText}</span>
+                  </div>
+                  <p
+                    className={`text-xs leading-relaxed ${
+                      isFiller || isChatter ? 'text-[#A1A1AA] line-through' : 'text-[#27272A]'
+                    }`}
+                  >
+                    {u.transcript_text}
+                  </p>
                 </div>
               )
-            }
-
-            const accentBorder = isHard
-              ? 'border-l-[#10B981]'
-              : isSoft
-                ? 'border-l-[#F59E0B]'
-                : 'border-l-[#525252]'
-
-            const badgeClass = isHard
-              ? 'border-[#10B981]/50 text-[#10B981]'
-              : isSoft
-                ? 'border-[#F59E0B]/50 text-[#F59E0B]'
-                : 'border-[#333333] text-[#737373]'
-
-            const badgeLabel = isHard ? 'LOCKED' : isSoft ? 'MAYBE' : 'FILLER DROPPED'
-
-            return (
-              <article
-                key={u.id}
-                className={`border border-[#262626] border-l-2 bg-[#0D0D0D] p-3 ${accentBorder} ${
-                  isFiller ? 'opacity-70' : ''
-                }`}
-              >
-                <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider">
-                  <div className="flex items-center gap-2 text-[#737373]">
-                    <span className="tabular-nums">{u.timestamp_ist.slice(11, 19)}</span>
-                    <span>· {u.stt_engine.toUpperCase()}</span>
-                    {u.audio_purged && (
-                      <span className="flex items-center gap-0.5 text-[#10B981]">
-                        <ShieldCheck className="h-3 w-3" /> 0B
-                      </span>
-                    )}
-                  </div>
-                  <span className={`border px-1.5 py-0.5 ${badgeClass}`}>{badgeLabel}</span>
-                </div>
-
-                <p className={`text-sm leading-snug ${isFiller ? 'text-[#737373] line-through' : 'text-white'}`}>
-                  {u.transcript_text}
-                </p>
-
-                {/* Compact single-row Prism score readout */}
-                <div className="mt-2.5 flex items-center gap-3 font-mono text-[10px] tabular-nums">
-                  <div className="flex h-1.5 flex-1 overflow-hidden bg-[#1A1A1A]">
-                    <div className="bg-[#10B981]" style={{ width: pct(u.prism_scores.hard) }} />
-                    <div className="bg-[#F59E0B]" style={{ width: pct(u.prism_scores.soft) }} />
-                    <div className="bg-[#525252]" style={{ width: pct(u.prism_scores.filler) }} />
-                  </div>
-                  <span className="text-[#10B981]">H {pct(u.prism_scores.hard)}</span>
-                  <span className="text-[#F59E0B]">S {pct(u.prism_scores.soft)}</span>
-                  <span className="text-[#737373]">F {pct(u.prism_scores.filler)}</span>
-                </div>
-              </article>
-            )
-          })
-        )}
-      </div>
+            })
+          )}
+        </div>
+      )}
     </section>
   )
 }

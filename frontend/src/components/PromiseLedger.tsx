@@ -1,14 +1,16 @@
 import {
-  AlertTriangle,
+  AlertCircle,
   CalendarPlus,
   Check,
   ChevronDown,
   Clock,
-  Cpu,
+  Copy,
   Download,
   Languages,
-  MessageSquare,
+  MessageCircle,
   RotateCcw,
+  Sparkles,
+  User,
   Zap,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -30,22 +32,26 @@ interface Props {
   onVerify: (c: Commitment) => void
 }
 
-function formatDue(iso?: string | null): string {
+function formatFriendlyDue(iso?: string | null): string {
   if (!iso) return 'Anytime'
-  try {
-    const dt = new Date(iso)
-    if (Number.isNaN(dt.getTime())) return iso
-    return dt.toLocaleString('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      month: 'short',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    })
-  } catch {
-    return iso
-  }
+  const dt = new Date(iso)
+  if (Number.isNaN(dt.getTime())) return iso
+  const now = new Date()
+  const fmt = (d: Date) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+  const dayKey = fmt(dt)
+  const todayKey = fmt(now)
+  const tmrwKey = fmt(new Date(now.getTime() + 86400000))
+  const time = dt.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  })
+  if (dayKey === todayKey) return `Today, ${time}`
+  if (dayKey === tmrwKey) return `Tomorrow, ${time}`
+  const dateLabel = dt.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric' })
+  return `${dateLabel}, ${time}`
 }
 
 export function PromiseLedger({
@@ -64,185 +70,215 @@ export function PromiseLedger({
   const [tab, setTab] = useState<TabKey>('outbound')
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [cardLang, setCardLang] = useState<Record<string, string>>({})
+  const [copiedId, setCopiedId] = useState<string | null>(null)
 
   const items = tab === 'outbound' ? outbound : tab === 'inbound' ? inbound : softMaybe
 
-  const tabs: Array<{ key: TabKey; label: string; count: number; accent: string }> = [
-    { key: 'outbound', label: 'You Owe', count: outbound.length, accent: 'text-[#10B981]' },
-    { key: 'inbound', label: 'Owed to You', count: inbound.length, accent: 'text-white' },
-    { key: 'soft_maybe', label: 'Maybe', count: softMaybe.length, accent: 'text-[#F59E0B]' },
+  const tabs: Array<{ key: TabKey; label: string; count: number; badgeCls: string }> = [
+    { key: 'outbound', label: 'You Owe', count: outbound.length, badgeCls: 'bg-emerald-100 text-emerald-700' },
+    { key: 'inbound', label: 'Owed to You', count: inbound.length, badgeCls: 'bg-zinc-200 text-zinc-700' },
+    { key: 'soft_maybe', label: 'Maybe', count: softMaybe.length, badgeCls: 'bg-amber-100 text-amber-700' },
   ]
 
+  function handleCopy(id: string, text?: string | null) {
+    if (!text) return
+    navigator.clipboard?.writeText(text).catch(() => {})
+    setCopiedId(id)
+    window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800)
+  }
+
   return (
-    <section className="flex h-full min-h-0 flex-col bg-black">
-      <div className="flex items-stretch border-b border-[#262626]">
-        {tabs.map((t) => {
-          const active = tab === t.key
-          return (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              className={`flex flex-1 items-center justify-center gap-2 border-r border-[#262626] px-3 py-2.5 font-mono text-[11px] uppercase tracking-[0.12em] transition last:border-r-0 ${
-                active ? 'bg-[#111111] text-white' : 'bg-black text-[#737373] hover:text-[#D4D4D4]'
-              }`}
-            >
-              <span>{t.label}</span>
-              <span className={`font-mono text-[10px] tabular-nums ${active ? t.accent : 'text-[#525252]'}`}>
-                {t.count}
-              </span>
-            </button>
-          )
-        })}
+    <section className="space-y-3">
+      {/* Soft Pill Switcher */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+          {tabs.map((t) => {
+            const active = tab === t.key
+            return (
+              <button
+                key={t.key}
+                onClick={() => setTab(t.key)}
+                className={`flex shrink-0 items-center gap-2 rounded-full px-3.5 py-2 text-xs font-semibold transition-all active:scale-95 ${
+                  active
+                    ? 'bg-[#18181B] text-white shadow-sm'
+                    : 'border border-[#EAE7E1] bg-white text-[#52525B] hover:border-zinc-300 hover:text-[#18181B]'
+                }`}
+              >
+                <span>{t.label}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                    active ? 'bg-white/20 text-white' : t.badgeCls
+                  }`}
+                >
+                  {t.count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
       </div>
 
-      <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
-        {items.length === 0 ? (
-          <div className="flex h-64 flex-col items-center justify-center border border-dashed border-[#262626] p-6 text-center">
-            <p className="font-mono text-xs uppercase tracking-widest text-[#737373]">Nothing here yet</p>
-            <p className="mt-2 max-w-xs text-xs text-[#525252]">
-              {tab === 'outbound' && 'Promises you make (Prism ≥80%) auto-schedule here with a ready draft.'}
-              {tab === 'inbound' && 'Promises others owe you land here with a WhatsApp nudge link.'}
-              {tab === 'soft_maybe' && 'Uncertain promises (40–79%) wait here so your calendar stays clean.'}
-            </p>
-          </div>
-        ) : (
-          items.map((c) => {
+      {/* Cards */}
+      {items.length === 0 ? (
+        <div className="animate-slide-up rounded-3xl border border-dashed border-[#D6D3CD] bg-white/60 p-8 text-center">
+          <p className="text-sm font-semibold text-[#52525B]">All clear here</p>
+          <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-[#A1A1AA]">
+            {tab === 'outbound' && 'Promises you make show up here automatically with a ready-to-send draft.'}
+            {tab === 'inbound' && 'Things others promised you appear here so you never forget to follow up.'}
+            {tab === 'soft_maybe' && 'Uncertain plans wait here quietly until you decide to lock them in.'}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {items.map((c, idx) => {
             const isSoft = c.status === 'soft_maybe'
             const isOpen = expandedId === c.id
             const targetLang = cardLang[c.id] || c.localized_lang || selectedLang
-            const hasAlert = c.deferral_count >= 2 || Boolean(c.collision_with_id)
+            const hasConflict = Boolean(c.collision_with_id)
+            const isCircuit = c.deferral_count >= 2
 
             return (
               <article
                 key={c.id}
-                className={`border bg-[#0D0D0D] p-3.5 transition ${
-                  c.deferral_count >= 2
-                    ? 'animate-pulse-crimson border-[#EF4444]'
-                    : c.collision_with_id
-                      ? 'border-[#EF4444]/70'
+                style={{ animationDelay: `${idx * 40}ms` }}
+                className={`animate-slide-up overflow-hidden rounded-2xl border bg-white transition-all duration-200 hover:shadow-soft ${
+                  isCircuit
+                    ? 'animate-conflict-pulse border-rose-300'
+                    : hasConflict
+                      ? 'border-rose-200'
                       : isSoft
-                        ? 'border-[#F59E0B]/40'
-                        : 'border-[#262626]'
+                        ? 'border-amber-200/90'
+                        : 'border-[#EAE7E1]'
                 }`}
               >
-                {/* Clean Primary Row */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-sm font-semibold leading-snug text-white">{c.title}</h3>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-[#737373]">
-                      <span className="text-[#A3A3A3]">{c.counterparty || 'Self'}</span>
-                      <span>·</span>
-                      <span className="flex items-center gap-1 tabular-nums">
-                        <Clock className="h-3 w-3" /> {formatDue(c.due_iso)}
-                      </span>
-                      {c.deferral_count > 0 && (
-                        <span className={c.deferral_count >= 2 ? 'text-[#EF4444]' : 'text-[#F59E0B]'}>
-                          · {c.deferral_count}× deferred
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <span
-                    className={`shrink-0 font-mono text-[10px] tabular-nums ${
-                      isSoft ? 'text-[#F59E0B]' : 'text-[#10B981]'
-                    }`}
-                  >
-                    {Math.round(c.sincerity_prob * 100)}%
-                  </span>
-                </div>
-
-                {/* Alert strip only when truly needed */}
-                {hasAlert && (
-                  <div className="mt-2.5 flex items-center justify-between gap-2 border border-[#EF4444]/60 bg-[#EF4444]/10 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-[#EF4444]">
-                    <span className="flex items-center gap-1.5">
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                      {c.deferral_count >= 2 ? 'Reschedule Blocked — 2nd Deferral' : 'Overlaps another commitment'}
-                    </span>
-                    {c.deferral_count >= 2 && (
-                      <button
-                        onClick={() => onOpenCircuitBreaker(c)}
-                        className="bg-[#EF4444] px-2 py-0.5 font-semibold text-black hover:bg-[#DC2626]"
-                      >
-                        60s Sprint
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {/* Minimal 3-Button Action Row */}
-                <div className="mt-3 flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider">
+                <div className="flex items-start gap-3.5 p-4">
+                  {/* Left Circular Action Button */}
                   {isSoft ? (
                     <button
                       onClick={() => onConfirm(c.id)}
-                      className="flex items-center gap-1 bg-[#F59E0B] px-2.5 py-1 font-semibold text-black hover:bg-[#D97706]"
+                      className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-amber-400 bg-amber-50 text-amber-600 transition hover:bg-amber-400 hover:text-white active:scale-90"
+                      title="Lock this promise into your schedule"
                     >
-                      <Check className="h-3 w-3" /> Lock It
+                      <Check className="h-3.5 w-3.5 stroke-[2.5]" />
                     </button>
                   ) : (
                     <button
                       onClick={() => onComplete(c.id)}
-                      className="flex items-center gap-1 border border-[#10B981]/60 bg-[#10B981]/10 px-2.5 py-1 text-[#10B981] hover:bg-[#10B981] hover:text-black"
+                      className="group mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-zinc-300 bg-white text-transparent transition hover:border-emerald-500 hover:bg-emerald-500 hover:text-white active:scale-90"
+                      title="Mark done"
                     >
-                      <Check className="h-3 w-3" /> Done
+                      <Check className="h-3.5 w-3.5 stroke-[2.5]" />
                     </button>
                   )}
 
-                  {c.gcal_url && (
-                    <a
-                      href={c.gcal_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center gap-1 border border-[#262626] px-2.5 py-1 text-[#D4D4D4] hover:border-white hover:text-white"
+                  {/* Content */}
+                  <div className="min-w-0 flex-1">
+                    <button
+                      onClick={() => setExpandedId(isOpen ? null : c.id)}
+                      className="block w-full text-left"
                     >
-                      <CalendarPlus className="h-3 w-3" /> GCal
-                    </a>
-                  )}
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-[15px] font-semibold leading-snug text-[#18181B]">{c.title}</h3>
+                        <ChevronDown
+                          className={`mt-1 h-4 w-4 shrink-0 text-[#A1A1AA] transition-transform duration-200 ${
+                            isOpen ? 'rotate-180 text-[#18181B]' : ''
+                          }`}
+                        />
+                      </div>
 
-                  <button
-                    onClick={() => setExpandedId(isOpen ? null : c.id)}
-                    className="ml-auto flex items-center gap-1 border border-[#262626] px-2.5 py-1 text-[#A3A3A3] hover:border-white hover:text-white"
-                  >
-                    <span>{isOpen ? 'Less' : 'Draft & Actions'}</span>
-                    <ChevronDown className={`h-3 w-3 transition ${isOpen ? 'rotate-180' : ''}`} />
-                  </button>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#71717A]">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5 text-[#A1A1AA]" />
+                          {formatFriendlyDue(c.due_iso)}
+                        </span>
+                        {c.counterparty && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#FAF9F6] px-2 py-0.5 text-[11px] font-medium text-[#52525B]">
+                            <User className="h-3 w-3 text-[#A1A1AA]" />
+                            {c.counterparty}
+                          </span>
+                        )}
+                        {isSoft && (
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                            Maybe
+                          </span>
+                        )}
+                        {c.deferral_count === 1 && (
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                            Deferred once
+                          </span>
+                        )}
+                      </div>
+                    </button>
+
+                    {/* Soft Coral Warning Strip ONLY on conflict or 2nd deferral */}
+                    {(isCircuit || hasConflict) && (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                        <span className="flex items-center gap-1.5 font-medium">
+                          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                          {isCircuit
+                            ? 'Paused after 2 delays — let’s do a quick 60s start'
+                            : 'Overlaps another item on your calendar'}
+                        </span>
+                        {isCircuit && (
+                          <button
+                            onClick={() => onOpenCircuitBreaker(c)}
+                            className="rounded-full bg-rose-600 px-3 py-1 text-[11px] font-semibold text-white transition hover:bg-rose-700 active:scale-95"
+                          >
+                            Start 60s
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                {/* Expandable Details */}
+                {/* Smoothly Expandable Action Drawer */}
                 {isOpen && (
-                  <div className="mt-3 space-y-3 border-t border-[#262626] pt-3">
+                  <div className="space-y-3 border-t border-[#F0EDE8] bg-[#FAF9F6]/70 px-4 py-3.5">
                     {c.cowork_draft_text && (
                       <div className="space-y-2">
-                        <div className="font-mono text-[10px] uppercase tracking-wider text-[#737373]">
-                          Cowork First-Mile Draft
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
+                            Ready Draft
+                          </span>
+                          <button
+                            onClick={() => handleCopy(c.id, c.cowork_draft_localized || c.cowork_draft_text)}
+                            className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-[#52525B] shadow-sm transition hover:text-[#18181B]"
+                          >
+                            <Copy className="h-3 w-3" />
+                            {copiedId === c.id ? 'Copied!' : 'Copy'}
+                          </button>
                         </div>
-                        <pre className="whitespace-pre-wrap border border-[#262626] bg-black p-2.5 font-sans text-xs leading-relaxed text-[#E5E5E5]">
+                        <p className="whitespace-pre-wrap rounded-xl border border-[#EAE7E1] bg-white p-3 text-xs leading-relaxed text-[#27272A]">
                           {c.cowork_draft_text}
-                        </pre>
+                        </p>
+
                         {c.cowork_draft_localized && (
-                          <div className="border border-[#10B981]/40 bg-[#10B981]/5 p-2.5">
-                            <span className="font-mono text-[9px] uppercase tracking-wider text-[#10B981]">
-                              Mayura ({c.localized_lang})
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
+                              Translated ({c.localized_lang})
                             </span>
-                            <pre className="mt-1 whitespace-pre-wrap font-sans text-xs text-white">
+                            <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-emerald-950">
                               {c.cowork_draft_localized}
-                            </pre>
+                            </p>
                           </div>
                         )}
-                        <div className="flex flex-wrap items-center gap-2">
+
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
                           <select
                             value={targetLang}
                             onChange={(e) => setCardLang((prev) => ({ ...prev, [c.id]: e.target.value }))}
-                            className="border border-[#262626] bg-black px-2 py-1 font-mono text-[10px] text-white outline-none"
+                            className="rounded-full border border-[#EAE7E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#18181B] outline-none"
                           >
                             {languages.map((l) => (
-                              <option key={l.code} value={l.code} className="bg-black">
-                                {l.native} ({l.code})
+                              <option key={l.code} value={l.code}>
+                                {l.native}
                               </option>
                             ))}
                           </select>
                           <button
                             onClick={() => onTranslate(c.id, targetLang)}
-                            className="flex items-center gap-1 border border-[#262626] bg-[#111111] px-2 py-1 font-mono text-[10px] uppercase text-white hover:border-white"
+                            className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1 text-[11px] font-semibold text-[#18181B] transition hover:border-zinc-300 active:scale-95"
                           >
                             <Languages className="h-3 w-3" /> Translate
                           </button>
@@ -250,56 +286,68 @@ export function PromiseLedger({
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider">
-                      {!isSoft && (
-                        <>
-                          <button
-                            onClick={() => onDefer(c.id)}
-                            className="flex items-center gap-1 border border-[#262626] px-2 py-1 text-[#A3A3A3] hover:border-[#EF4444] hover:text-[#EF4444]"
-                          >
-                            <RotateCcw className="h-3 w-3" /> Defer
-                          </button>
-                          <button
-                            onClick={() => onOpenCircuitBreaker(c)}
-                            className="flex items-center gap-1 border border-[#262626] px-2 py-1 text-[#A3A3A3] hover:border-[#EF4444] hover:text-[#EF4444]"
-                          >
-                            <Zap className="h-3 w-3" /> 60s Sprint
-                          </button>
-                        </>
-                      )}
-                      {c.ics_payload && (
-                        <a
-                          href={`/api/commitments/${c.id}/ics`}
-                          download={`pakka-${c.id}.ics`}
-                          className="flex items-center gap-1 border border-[#262626] px-2 py-1 text-[#A3A3A3] hover:border-white hover:text-white"
-                        >
-                          <Download className="h-3 w-3" /> .ics
-                        </a>
-                      )}
+                    {/* Clean Action Pills */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {c.whatsapp_url && (
                         <a
                           href={c.whatsapp_url}
                           target="_blank"
                           rel="noreferrer"
-                          className="flex items-center gap-1 border border-[#262626] px-2 py-1 text-[#A3A3A3] hover:border-[#10B981] hover:text-[#10B981]"
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 active:scale-95"
                         >
-                          <MessageSquare className="h-3 w-3" /> WhatsApp
+                          <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
                         </a>
+                      )}
+                      {c.gcal_url && (
+                        <a
+                          href={c.gcal_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#18181B] transition hover:border-zinc-300 active:scale-95"
+                        >
+                          <CalendarPlus className="h-3.5 w-3.5" /> Calendar
+                        </a>
+                      )}
+                      {c.ics_payload && (
+                        <a
+                          href={`/api/commitments/${c.id}/ics`}
+                          download={`pakka-${c.id}.ics`}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B] transition hover:text-[#18181B]"
+                        >
+                          <Download className="h-3.5 w-3.5" /> .ics
+                        </a>
+                      )}
+                      {!isSoft && (
+                        <>
+                          <button
+                            onClick={() => onDefer(c.id)}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B] transition hover:border-rose-300 hover:text-rose-600"
+                          >
+                            <RotateCcw className="h-3 w-3" /> Defer
+                          </button>
+                          <button
+                            onClick={() => onOpenCircuitBreaker(c)}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B] transition hover:border-rose-300 hover:text-rose-600"
+                          >
+                            <Zap className="h-3 w-3" /> 60s Sprint
+                          </button>
+                        </>
                       )}
                       <button
                         onClick={() => onVerify(c)}
-                        className="flex items-center gap-1 border border-[#262626] px-2 py-1 text-[#737373] hover:border-white hover:text-white"
+                        className="ml-auto inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#71717A] transition hover:text-[#18181B]"
+                        title="Double-check with multiple AI models"
                       >
-                        <Cpu className="h-3 w-3" /> Verify
+                        <Sparkles className="h-3 w-3" /> Check
                       </button>
                     </div>
                   </div>
                 )}
               </article>
             )
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
     </section>
   )
 }

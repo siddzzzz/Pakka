@@ -1,4 +1,4 @@
-import { Cpu, X } from 'lucide-react'
+import { Sparkles, X } from 'lucide-react'
 import type { BenchmarkResult } from '../types'
 
 interface Props {
@@ -9,65 +9,54 @@ interface Props {
 
 export function BenchmarkModal({ result, loading, onClose }: Props) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4">
-      <div className="w-full max-w-2xl border border-[#262626] bg-[#0A0A0A]">
-        <div className="flex items-center justify-between border-b border-[#262626] px-4 py-3">
-          <div className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-[0.14em] text-white">
-            <Cpu className="h-4 w-4 text-[#10B981]" />
-            <span>Token Factory Multi-Model Verification</span>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+      <div className="animate-sheet-up w-full max-w-lg overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
+        <div className="flex items-center justify-between border-b border-[#F0EDE8] px-5 py-4">
+          <div className="flex items-center gap-2 text-sm font-bold text-[#18181B]">
+            <Sparkles className="h-4 w-4 text-emerald-600" />
+            <span>Second Opinion Check</span>
           </div>
-          <button onClick={onClose} className="text-[#737373] hover:text-white">
+          <button onClick={onClose} className="rounded-full p-1 text-[#A1A1AA] hover:bg-zinc-100 hover:text-[#18181B]">
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="space-y-4 p-5">
+        <div className="space-y-3 p-5">
           {loading ? (
-            <div className="py-10 text-center font-mono text-xs uppercase tracking-widest text-[#737373]">
-              Querying Qwen / Gemma / DeepSeek via Sarvam Token Factory…
+            <div className="py-10 text-center text-xs font-medium text-[#71717A]">
+              Asking Qwen, Gemma &amp; DeepSeek to double-check…
             </div>
           ) : !result ? (
-            <div className="py-8 text-center font-mono text-xs text-[#737373]">No verification data yet.</div>
+            <div className="py-8 text-center text-xs text-[#A1A1AA]">No results yet.</div>
           ) : (
             <>
               {result.commitment_title && (
-                <div className="border border-[#262626] bg-[#111111] p-3">
-                  <div className="font-mono text-[10px] uppercase tracking-wider text-[#737373]">Audited Commitment</div>
-                  <div className="mt-1 text-sm font-semibold text-white">{result.commitment_title}</div>
+                <div className="rounded-2xl bg-[#FAF9F6] p-3.5">
+                  <div className="text-sm font-bold text-[#18181B]">{result.commitment_title}</div>
                   {result.agreement && (
-                    <div className="mt-1.5 font-mono text-[10px] uppercase tracking-wider text-[#10B981]">
-                      CONSENSUS: {result.agreement}
-                    </div>
+                    <div className="mt-1 text-xs font-semibold text-emerald-700">{result.agreement}</div>
                   )}
                 </div>
               )}
 
               <div className="space-y-2">
                 {result.models.map((m) => (
-                  <div key={m.model} className="border border-[#262626] bg-black p-3">
-                    <div className="flex items-center justify-between font-mono text-[11px]">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-white">{m.model}</span>
-                        <span className="border border-[#262626] px-1.5 py-0.5 text-[9px] uppercase text-[#737373]">
-                          {m.provider}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-3 tabular-nums">
-                        <span
-                          className={
-                            m.classification === 'hard'
-                              ? 'text-[#10B981]'
-                              : m.classification === 'soft'
-                                ? 'text-[#F59E0B]'
-                                : 'text-[#737373]'
-                          }
-                        >
-                          {m.classification.toUpperCase()} ({Math.round(m.confidence * 100)}%)
-                        </span>
-                        <span className="text-[#525252]">{m.latency_ms}ms</span>
-                      </div>
+                  <div key={m.model} className="rounded-2xl border border-[#EAE7E1] bg-white p-3.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-[#18181B]">{m.model}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                          m.classification === 'hard'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : m.classification === 'soft'
+                              ? 'bg-amber-50 text-amber-700'
+                              : 'bg-zinc-100 text-zinc-500'
+                        }`}
+                      >
+                        {m.classification.toUpperCase()} · {Math.round(m.confidence * 100)}%
+                      </span>
                     </div>
-                    <p className="mt-1.5 text-xs text-[#A3A3A3]">{m.rationale}</p>
+                    <p className="mt-1.5 text-xs leading-relaxed text-[#71717A]">{m.rationale}</p>
                   </div>
                 ))}
               </div>
