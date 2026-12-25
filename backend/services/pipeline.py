@@ -106,7 +106,13 @@ def process_utterance(
     )
     open_dicts = [serialize_commitment(c) for c in open_rows]
 
-    extracted = extract_commitments(clean, now_iso, open_dicts)
+    extraction = extract_commitments(clean, now_iso, open_dicts)
+    if isinstance(extraction, dict):
+        extracted = extraction.get("items") or []
+        conv_type = str(extraction.get("conversation_type") or "chatter")
+    else:
+        extracted = extraction or []
+        conv_type = "commitment" if extracted else "chatter"
 
     best_classification = "none"
     best_scores = {"hard": 0.05, "soft": 0.15, "filler": 0.80}
@@ -114,11 +120,14 @@ def process_utterance(
 
     utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
 
-    # Always score at least once through Prism if 105B emitted nothing (so UI shows live filler bar!)
+    # Always run a Prism sanity check when 105B finds no commitments
     if not extracted:
         gate = evaluate_sincerity(clean, clean)
-        best_classification = gate["classification"]
         best_scores = gate["scores"]
+        if conv_type == "chatter" and best_scores["hard"] < 0.40:
+            best_classification = "chatter"
+        else:
+            best_classification = gate["classification"]
     else:
         for item in extracted:
             quote = (item.get("quote") or clean).strip()

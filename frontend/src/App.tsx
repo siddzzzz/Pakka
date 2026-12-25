@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { AmbientCapture } from './components/AmbientCapture'
 import { BenchmarkModal } from './components/BenchmarkModal'
+import { CalendarView } from './components/CalendarView'
 import { CircuitBreakerModal } from './components/CircuitBreakerModal'
 import { EveningDebriefModal } from './components/EveningDebriefModal'
 import { PrismStream } from './components/PrismStream'
 import { PromiseLedger } from './components/PromiseLedger'
-import { TelemetryDrawer } from './components/TelemetryDrawer'
-import { TopControlBar } from './components/TopControlBar'
+import { SarvamStackView } from './components/SarvamStackView'
+import { TopControlBar, type WorkspaceTab } from './components/TopControlBar'
 import type {
   BenchmarkResult,
   Commitment,
@@ -25,6 +26,7 @@ const MAX_SPEECH_MS = 25000
 const PRE_BUFFER_SECONDS = 1.5
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('live')
   const [ledger, setLedger] = useState<LedgerResponse>({
     outbound: [],
     inbound: [],
@@ -33,6 +35,7 @@ export default function App() {
     recent_utterances: [],
     audio_purged_count: 0,
     fillers_blocked_count: 0,
+    chatter_ignored_count: 0,
     collision_count: 0,
   })
   const [languages, setLanguages] = useState<LanguageInfo[]>([
@@ -42,7 +45,6 @@ export default function App() {
   const [selectedLang, setSelectedLang] = useState('hi-IN')
   const [sttMode, setSttMode] = useState<'dictate' | 'saaras'>('dictate')
   const [telemetry, setTelemetry] = useState<TelemetrySummary | null>(null)
-  const [showTelemetry, setShowTelemetry] = useState(false)
   const [showDebrief, setShowDebrief] = useState(false)
   const [circuitTarget, setCircuitTarget] = useState<Commitment | null>(null)
   const [benchmarkOpen, setBenchmarkOpen] = useState(false)
@@ -152,12 +154,11 @@ export default function App() {
     }
   }, [notify, refreshAll])
 
-  // Keyboard shortcut: Space toggles privacy mute when mic is active (unless typing in input/textarea)
   const toggleMute = useCallback(() => {
     if (micStateRef.current === 'OFF') return
     mutedRef.current = !mutedRef.current
     setMicState(mutedRef.current ? 'MUTED' : 'LISTENING_SILENCE')
-    notify(mutedRef.current ? 'Privacy Mute ON — audio paused.' : 'Ambient mic armed.', mutedRef.current ? 'amber' : 'emerald')
+    notify(mutedRef.current ? 'Privacy pause ON.' : 'Listening armed.', mutedRef.current ? 'amber' : 'emerald')
   }, [notify])
 
   useEffect(() => {
@@ -197,7 +198,7 @@ export default function App() {
     ctx.strokeStyle = color
     ctx.lineWidth = 1.5
     ctx.beginPath()
-    const bars = 22
+    const bars = 16
     for (let i = 0; i < bars; i++) {
       const x = (i / (bars - 1)) * w
       const jitter = Math.sin(Date.now() * 0.015 + i * 0.9) * amp
@@ -244,7 +245,6 @@ export default function App() {
           return
         }
 
-        // Compute RMS
         let sum = 0
         for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i]
         const rms = Math.sqrt(sum / copy.length)
@@ -252,7 +252,6 @@ export default function App() {
         const isVoice = rms >= RMS_THRESHOLD
 
         if (micStateRef.current === 'LISTENING_SILENCE') {
-          // Maintain rolling 1.5s pre-speech ring buffer in RAM
           preBufferRef.current.push(copy)
           preBufferSamplesRef.current += copy.length
           while (preBufferSamplesRef.current > maxPreSamples && preBufferRef.current.length > 1) {
@@ -263,7 +262,6 @@ export default function App() {
           if (isVoice) {
             if (speechAboveSinceRef.current === null) speechAboveSinceRef.current = now
             if (now - speechAboveSinceRef.current >= SPEECH_TRIGGER_MS) {
-              // Transition -> SPEECH_ACTIVE, prepend 1.5s ring buffer
               activeChunksRef.current = [...preBufferRef.current]
               preBufferRef.current = []
               preBufferSamplesRef.current = 0
@@ -285,11 +283,9 @@ export default function App() {
 
           const silenceElapsed = silenceSinceRef.current ? now - silenceSinceRef.current : 0
           const speechElapsed = speechStartRef.current ? now - speechStartRef.current : 0
-
           drawWaveform(rms, 'SPEECH_ACTIVE')
 
           if (silenceElapsed >= SILENCE_FLUSH_MS || speechElapsed >= MAX_SPEECH_MS) {
-            // SEGMENT_FLUSH — grab chunks in RAM & immediately return to LISTENING_SILENCE
             const chunks = activeChunksRef.current
             activeChunksRef.current = []
             speechStartRef.current = null
@@ -301,19 +297,16 @@ export default function App() {
             api
               .ingestAudio(wavBlob, sttModeRef.current, selectedLangRef.current)
               .then((res) => {
+                const c = res.utterance.classification
                 notify(
-                  `AUDIO PURGED (0B SAVED) • Prism: ${res.utterance.classification.toUpperCase()}`,
-                  res.utterance.classification === 'hard'
-                    ? 'emerald'
-                    : res.utterance.classification === 'soft'
-                      ? 'amber'
-                      : 'neutral',
+                  c === 'chatter'
+                    ? 'AUDIO PURGED (0B) · Ignored normal chat'
+                    : `AUDIO PURGED (0B) · ${c.toUpperCase()}`,
+                  c === 'hard' ? 'emerald' : c === 'soft' ? 'amber' : 'neutral',
                 )
                 refreshAll()
               })
-              .catch((err) => {
-                notify(`Audio segment error: ${err.message}`, 'crimson')
-              })
+              .catch((err) => notify(`Audio error: ${err.message}`, 'crimson'))
           }
         }
       }
@@ -322,7 +315,7 @@ export default function App() {
       processor.connect(ctx.destination)
       mutedRef.current = false
       setMicState('LISTENING_SILENCE')
-      notify('Always-on mic armed. Zero network calls during silence.', 'emerald')
+      notify('Listening armed — zero network calls during silence.', 'emerald')
     } catch (err) {
       notify(`Mic unavailable: ${err instanceof Error ? err.message : 'permission denied'}`, 'crimson')
     }
@@ -339,13 +332,14 @@ export default function App() {
     setBusy(true)
     try {
       const res = await api.ingestText(text, selectedLang)
+      const c = res.utterance.classification
       notify(
-        `Processed via 105B + Prism → ${res.utterance.classification.toUpperCase()}`,
-        res.utterance.classification === 'hard'
-          ? 'emerald'
-          : res.utterance.classification === 'soft'
-            ? 'amber'
-            : 'neutral',
+        c === 'chatter'
+          ? 'Ignored — pure normal conversation (0 promises added).'
+          : c === 'filler'
+            ? 'Filtered out polite filler.'
+            : `Extracted ${res.commitments.length} commitment(s) → ${c.toUpperCase()}`,
+        c === 'hard' ? 'emerald' : c === 'soft' ? 'amber' : 'neutral',
       )
       await refreshAll()
     } catch (err) {
@@ -360,7 +354,7 @@ export default function App() {
     notify(`Parsing "${file.name}" with Sarvam Document AI…`, 'neutral')
     try {
       await api.ingestDocument(file, selectedLang)
-      notify(`Document parsed & checked by Prism: ${file.name}`, 'emerald')
+      notify(`Document parsed: ${file.name}`, 'emerald')
       await refreshAll()
     } catch (err) {
       notify(`Document AI error: ${err instanceof Error ? err.message : 'failed'}`, 'crimson')
@@ -371,10 +365,11 @@ export default function App() {
 
   const handleRunReplay = async () => {
     setIsReplaying(true)
-    notify('Running Day-in-the-Life Replay through live Sarvam APIs…', 'neutral')
+    setActiveTab('live')
+    notify('Replaying 5 realistic moments through live Sarvam APIs…', 'neutral')
     try {
       const res = await api.runDemoReplay(true, false)
-      notify(`Replay complete: ${res.steps_completed} moments processed & filtered.`, 'emerald')
+      notify(`Replay done — ${res.steps_completed} moments processed. Check Calendar tab for collisions!`, 'emerald')
       await refreshAll()
     } catch (err) {
       notify(`Replay error: ${err instanceof Error ? err.message : 'failed'}`, 'crimson')
@@ -385,7 +380,7 @@ export default function App() {
 
   const handleConfirm = async (id: string) => {
     await api.confirmCommitment(id)
-    notify('Locked into outbound ledger with Cowork Action Pack.', 'emerald')
+    notify('Locked into calendar & ledger with Cowork draft.', 'emerald')
     await refreshAll()
   }
 
@@ -399,12 +394,9 @@ export default function App() {
     const res = await api.deferCommitment(id, 'Kal dekhta hoon, abhi mood nahi hai.')
     if (res.circuit_breaker_triggered) {
       setCircuitTarget(res.commitment)
-      notify('CIRCUIT BREAKER TRIGGERED — 2nd deferral blocked!', 'crimson')
+      notify('CIRCUIT BREAKER TRIGGERED — reschedule refused!', 'crimson')
     } else {
-      notify(
-        `Deferred (${res.commitment.deferral_count}×). Loop risk: ${Math.round(res.deferral_risk_prob * 100)}%`,
-        'amber',
-      )
+      notify(`Deferred (${res.commitment.deferral_count}×). Loop risk: ${Math.round(res.deferral_risk_prob * 100)}%`, 'amber')
     }
     await refreshAll()
   }
@@ -435,34 +427,34 @@ export default function App() {
     }
   }
 
+  const allScheduled = [...ledger.outbound, ...ledger.inbound]
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-black text-white">
       <TopControlBar
+        activeTab={activeTab}
+        onSelectTab={(t) => {
+          setActiveTab(t)
+          if (t === 'stack') refreshAll()
+        }}
+        scheduledCount={allScheduled.length}
+        collisionCount={ledger.collision_count}
         micState={micState}
         onToggleMic={handleToggleMic}
         onToggleMute={toggleMute}
         audioPurgedCount={ledger.audio_purged_count}
-        fillersBlockedCount={ledger.fillers_blocked_count}
         languages={languages}
         selectedLang={selectedLang}
         onSelectLang={setSelectedLang}
-        sttMode={sttMode}
-        onToggleSttMode={() => setSttMode((m) => (m === 'dictate' ? 'saaras' : 'dictate'))}
-        onUploadDoc={handleUploadDoc}
         onRunReplay={handleRunReplay}
         isReplaying={isReplaying}
         onOpenDebrief={() => setShowDebrief(true)}
-        onOpenTelemetry={() => {
-          setShowTelemetry(true)
-          refreshAll()
-        }}
         activeProducts={telemetry?.active_products ?? 0}
         totalProducts={telemetry?.total_products ?? 11}
         wsConnected={wsConnected}
         waveformRef={waveformRef}
       />
 
-      {/* Toast Notification Bar */}
       {toast && (
         <div
           className={`border-b px-4 py-1.5 font-mono text-[11px] uppercase tracking-wider ${
@@ -475,37 +467,56 @@ export default function App() {
                   : 'border-[#262626] bg-[#111111] text-[#D4D4D4]'
           }`}
         >
-          <div className="mx-auto max-w-[1600px]">{toast.text}</div>
+          <div className="mx-auto max-w-[1440px]">{toast.text}</div>
         </div>
       )}
 
-      {/* Main 2-Column Split HUD */}
-      <main className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-1 overflow-hidden lg:grid-cols-2">
-        <PrismStream utterances={ledger.recent_utterances} />
-        <PromiseLedger
-          outbound={ledger.outbound}
-          inbound={ledger.inbound}
-          softMaybe={ledger.soft_maybe}
-          languages={languages}
-          selectedLang={selectedLang}
-          onConfirm={handleConfirm}
-          onComplete={handleComplete}
-          onDefer={handleDefer}
-          onTranslate={handleTranslate}
-          onOpenCircuitBreaker={(c) => setCircuitTarget(c)}
-          onVerify={handleVerify}
-        />
+      {/* Focused Single-View Workspace */}
+      <main className="min-h-0 flex-1 overflow-hidden">
+        {activeTab === 'live' && (
+          <div className="mx-auto grid h-full min-h-0 w-full max-w-[1440px] grid-cols-1 overflow-hidden lg:grid-cols-2">
+            <PrismStream utterances={ledger.recent_utterances} />
+            <PromiseLedger
+              outbound={ledger.outbound}
+              inbound={ledger.inbound}
+              softMaybe={ledger.soft_maybe}
+              languages={languages}
+              selectedLang={selectedLang}
+              onConfirm={handleConfirm}
+              onComplete={handleComplete}
+              onDefer={handleDefer}
+              onTranslate={handleTranslate}
+              onOpenCircuitBreaker={(c) => setCircuitTarget(c)}
+              onVerify={handleVerify}
+            />
+          </div>
+        )}
+
+        {activeTab === 'calendar' && (
+          <CalendarView
+            commitments={allScheduled}
+            languages={languages}
+            selectedLang={selectedLang}
+            onComplete={handleComplete}
+            onDefer={handleDefer}
+            onTranslate={handleTranslate}
+            onOpenCircuitBreaker={(c) => setCircuitTarget(c)}
+            onVerify={handleVerify}
+          />
+        )}
+
+        {activeTab === 'stack' && <SarvamStackView telemetry={telemetry} onRefresh={refreshAll} />}
       </main>
 
-      {/* Inline Test Bar */}
       <AmbientCapture
         onSendText={handleSendText}
+        onUploadDoc={handleUploadDoc}
         busy={busy}
         selectedLang={selectedLang}
         sttMode={sttMode}
+        onToggleSttMode={() => setSttMode((m) => (m === 'dictate' ? 'saaras' : 'dictate'))}
       />
 
-      {/* Overlays */}
       {circuitTarget && (
         <CircuitBreakerModal
           commitment={circuitTarget}
@@ -520,14 +531,6 @@ export default function App() {
           languages={languages}
           defaultLang={selectedLang}
           onClose={() => setShowDebrief(false)}
-        />
-      )}
-
-      {showTelemetry && (
-        <TelemetryDrawer
-          telemetry={telemetry}
-          onClose={() => setShowTelemetry(false)}
-          onRefresh={refreshAll}
         />
       )}
 

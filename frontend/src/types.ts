@@ -19,7 +19,7 @@ export interface Utterance {
   detected_lang: string
   transcript_text: string
   audio_purged: boolean
-  classification: 'hard' | 'soft' | 'filler' | 'none'
+  classification: 'hard' | 'soft' | 'filler' | 'chatter' | 'none'
   prism_scores: PrismScores
 }
 
@@ -53,6 +53,7 @@ export interface LedgerResponse {
   recent_utterances: Utterance[]
   audio_purged_count: number
   fillers_blocked_count: number
+  chatter_ignored_count?: number
   collision_count: number
 }
 

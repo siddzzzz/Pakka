@@ -256,6 +256,7 @@ def get_ledger(db: Session = Depends(get_db)):
     completed = [serialize_commitment(c) for c in all_c if c.status == "completed"][:20]
 
     fillers_blocked = sum(1 for u in all_u if u.classification == "filler")
+    chatter_ignored = sum(1 for u in all_u if u.classification == "chatter")
     collision_count = sum(1 for c in outbound + inbound if c["collision_with_id"])
 
     return {
@@ -266,6 +267,7 @@ def get_ledger(db: Session = Depends(get_db)):
         "recent_utterances": [serialize_utterance(u) for u in all_u],
         "audio_purged_count": len(all_u),
         "fillers_blocked_count": fillers_blocked,
+        "chatter_ignored_count": chatter_ignored,
         "collision_count": collision_count,
     }
 

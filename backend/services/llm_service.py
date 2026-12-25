@@ -30,7 +30,7 @@ def extract_commitments(
     transcript: str,
     now_ist_iso: str,
     open_commitments: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
+) -> Dict[str, Any]:
     """
     Use Sarvam 105B to extract structured Hinglish/regional commitments,
     resolve relative IST times (kal, parso, shaam, aaj raat), detect outbound/inbound,
@@ -53,28 +53,34 @@ def extract_commitments(
 
     system_prompt = (
         "You are Pakka's precision commitment extraction engine for Indian ambient speech (Hinglish, English, and regional languages). "
-        "Extract ONLY genuine commitments, promises, deadlines, reschedules, OR polite social filler statements that sound like promises "
-        "(so downstream Sarvam Prism can score them!). "
-        "Return STRICT JSON ONLY with key 'items' containing an array of objects, each having keys:\n"
-        "- title (string): short actionable title (4-8 words), e.g. 'Send pitch deck to Rohan'\n"
-        "- quote (string): exact relevant phrase from transcript\n"
-        "- direction (string): 'outbound' (speaker promises) or 'inbound' (someone else promised to speaker)\n"
-        "- counterparty (string): person/org name or 'Self'\n"
-        "- due_iso (string or null): resolved ISO-8601 datetime with +05:30 offset using now_ist, or null if vague\n"
-        "- matched_existing_id (string or null): id from open_commitments if rescheduling/deferring one\n"
-        "- is_reschedule (boolean): true if postponing/rescheduling an existing task\n"
-        "- collision_with_id (string or null): id from open_commitments if due_iso is within 45 minutes of another active item\n"
+        "Your job is TWO-FOLD:\n"
+        "1. IGNORE pure normal conversation / small talk (traffic, weather, food, movies, cricket, opinions, greetings) with NO commitment, deadline, promise, reschedule, or promise-like polite filler.\n"
+        "   For pure casual chatter, return {\"conversation_type\": \"chatter\", \"items\": []}.\n"
+        "2. If a commitment IS buried in the middle of a longer normal conversation, IGNORE all surrounding small talk and extract ONLY the embedded commitment clause(s).\n"
+        "   Example: 'Aaj match mast tha yaar, waise suno kal subah 10 baje tak electricity bill bharna hai, baaki dinner mein kya order karein?' -> extract ONLY 'Pay electricity bill' with quote 'kal subah 10 baje tak electricity bill bharna hai'.\n"
+        "3. Still emit polite social filler statements that SOUND like promises (e.g. 'haan yaar pakka kal milte hain', 'dekhte hain weekend pe') with conversation_type 'filler' so downstream Sarvam Prism can score and visually filter them.\n\n"
+        "Return STRICT JSON ONLY with keys:\n"
+        "- conversation_type: 'commitment' | 'filler' | 'chatter'\n"
+        "- items: array of objects, each having keys:\n"
+        "  - title (string): short actionable title (4-8 words), e.g. 'Pay electricity bill'\n"
+        "  - quote (string): ONLY the exact commitment/filler clause from transcript (exclude surrounding chatter)\n"
+        "  - direction (string): 'outbound' (speaker promises / must do) or 'inbound' (someone else promised to speaker)\n"
+        "  - counterparty (string): person/org name or 'Self'\n"
+        "  - due_iso (string or null): resolved ISO-8601 datetime with +05:30 offset using now_ist, or null if vague\n"
+        "  - matched_existing_id (string or null): id from open_commitments if rescheduling/deferring one\n"
+        "  - is_reschedule (boolean): true if postponing/rescheduling an existing task\n"
+        "  - collision_with_id (string or null): id from open_commitments if due_iso is within 45 minutes of another active item\n"
         "Rules:\n"
         "- Resolve Hinglish relative times in IST (+05:30): aaj=same date as now_ist, kal=+1 day, parso=+2 days, subah=09:00, dopahar=13:00, shaam=18:00, raat=21:00.\n"
-        "- Even for polite filler like 'haan yaar kal milte hain' or 'dekhte hain weekend pe', emit an item so Prism can score it.\n"
-        "- If there is zero promise/task/filler, return {\"items\": []}."
+        "- Never turn small talk (coffee, traffic, dinner, movies) into items unless it contains a specific scheduled commitment or promise-like filler."
     )
 
     user_prompt = (
         f"Current IST time: {now_ist_iso}\n"
         f"Open commitments: {json.dumps(open_summary, ensure_ascii=False)}\n"
         f'Transcript: "{transcript}"\n\n'
-        "Extract every commitment, promise, reschedule, or promise-like polite filler into JSON {\"items\": [...]}."
+        "Extract any genuine commitment, reschedule, or promise-like polite filler (ignoring pure small talk) "
+        'into JSON {"conversation_type": "commitment"|"filler"|"chatter", "items": [...]}.'
     )
 
     try:
@@ -100,25 +106,20 @@ def extract_commitments(
                 items = [parsed]
             else:
                 items = []
+        conv_type = str(parsed.get("conversation_type") or ("commitment" if items else "chatter")).lower()
+        if conv_type not in ("commitment", "filler", "chatter"):
+            conv_type = "commitment" if items else "chatter"
         latency = int((time.perf_counter() - t0) * 1000)
-        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "extract_commitments", latency, "ok", f"{len(items)} items")
-        return items
+        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "extract_commitments", latency, "ok", f"{conv_type}: {len(items)} items")
+        return {"items": items, "conversation_type": conv_type}
     except Exception as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "extract_commitments", latency, "error", str(exc))
         # Safe minimal fallback so UI stays alive
-        return [
-            {
-                "title": transcript[:64].strip(),
-                "quote": transcript.strip(),
-                "direction": "outbound",
-                "counterparty": "Self",
-                "due_iso": None,
-                "matched_existing_id": None,
-                "is_reschedule": False,
-                "collision_with_id": None,
-            }
-        ]
+        return {
+            "conversation_type": "chatter",
+            "items": [],
+        }
 
 
 def generate_debrief_script(

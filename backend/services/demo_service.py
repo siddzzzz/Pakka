@@ -1,10 +1,20 @@
 from __future__ import annotations
 
-from typing import List, Dict
+from typing import Dict, List
 
 DEMO_SCENARIOS: List[Dict[str, str]] = [
     {
-        "text": "Haan yaar pakka, kabhi jaldi milte hain coffee pe, chill scene hai.",
+        "text": "Yaar aaj Bangalore mein traffic bahut zyada tha, shaam ko filter coffee peete hain.",
+        "language_code": "hi-IN",
+        "stt_engine": "dictate",
+    },
+    {
+        "text": "Haan yaar pakka, kabhi jaldi milte hain, chill scene hai.",
+        "language_code": "hi-IN",
+        "stt_engine": "dictate",
+    },
+    {
+        "text": "Aaj match mast tha yaar, waise suno kal subah 10 baje tak electricity bill bharna hai, baaki dinner mein kya order karein?",
         "language_code": "hi-IN",
         "stt_engine": "dictate",
     },
@@ -14,18 +24,8 @@ DEMO_SCENARIOS: List[Dict[str, str]] = [
         "stt_engine": "dictate",
     },
     {
-        "text": "Priya said she will send the revised hostel rent receipt by tomorrow 6 PM IST.",
+        "text": "Priya said she will send the revised hostel rent receipt by tomorrow 10 AM IST.",
         "language_code": "ta-IN",
         "stt_engine": "saaras",
-    },
-    {
-        "text": "Dekhte hain shayad weekend pe portfolio site update kar lunga.",
-        "language_code": "hi-IN",
-        "stt_engine": "dictate",
-    },
-    {
-        "text": "NOTICE: Final year capstone report hard copy must be submitted at Academic Office today at 6:00 PM IST.",
-        "language_code": "en-IN",
-        "stt_engine": "document_ai",
     },
 ]
