@@ -18,6 +18,7 @@ interface Props {
   languages: LanguageInfo[]
   selectedLang: string
   onComplete: (id: string) => void
+  onConfirm?: (id: string) => void
   onDefer: (id: string) => void
   onTranslate: (id: string, lang: string) => void
   onOpenCircuitBreaker: (c: Commitment) => void
@@ -54,6 +55,7 @@ export function CalendarView({
   languages,
   selectedLang,
   onComplete,
+  onConfirm,
   onDefer,
   onTranslate,
   onOpenCircuitBreaker,
@@ -105,7 +107,15 @@ export function CalendarView({
     return { map, unscheduled }
   }, [commitments])
 
-  const dayItems = byDay.map[selectedDay] || []
+  const firstPopulatedDay = useMemo(() => {
+    for (const d of days) {
+      if ((byDay.map[d.key] || []).length > 0) return d.key
+    }
+    return days[0].key
+  }, [days, byDay.map])
+
+  const effectiveSelectedDay = (byDay.map[selectedDay] || []).length > 0 ? selectedDay : firstPopulatedDay
+  const dayItems = byDay.map[effectiveSelectedDay] || []
   const activeItem =
     commitments.find((c) => c.id === selectedId) || dayItems[0] || byDay.unscheduled[0] || null
 
@@ -116,7 +126,7 @@ export function CalendarView({
         {days.map((d) => {
           const items = byDay.map[d.key] || []
           const hasCollision = items.some((c) => Boolean(c.collision_with_id) || c.deferral_count >= 2)
-          const active = selectedDay === d.key
+          const active = effectiveSelectedDay === d.key
           return (
             <button
               key={d.key}
@@ -159,7 +169,7 @@ export function CalendarView({
         <div className="flex min-h-0 flex-col border-r border-[#262626] overflow-y-auto p-4 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-white">
-              Schedule · {selectedDay} (IST)
+              Schedule · {effectiveSelectedDay} (IST)
             </h2>
             <span className="font-mono text-[10px] uppercase tracking-wider text-[#737373]">
               {dayItems.length} scheduled
@@ -170,7 +180,7 @@ export function CalendarView({
             <div className="border border-dashed border-[#262626] p-8 text-center">
               <p className="font-mono text-xs uppercase tracking-widest text-[#737373]">Clear Day</p>
               <p className="mt-2 text-xs text-[#525252]">
-                No promises scheduled for {selectedDay}. Speak a deadline or click Replay Day to populate your calendar.
+                No promises scheduled for {effectiveSelectedDay}. Speak a deadline or click Replay Day to populate your calendar.
               </p>
             </div>
           ) : (
@@ -205,6 +215,11 @@ export function CalendarView({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="truncate text-sm font-semibold text-white">{c.title}</span>
                         <div className="flex items-center gap-1.5 font-mono text-[9px] uppercase">
+                          {c.status === 'soft_maybe' && (
+                            <span className="border border-[#F59E0B]/70 bg-[#F59E0B]/10 px-1.5 py-0.5 text-[#F59E0B]">
+                              Maybe
+                            </span>
+                          )}
                           {c.collision_with_id && (
                             <span className="flex items-center gap-1 border border-[#EF4444] bg-[#EF4444]/10 px-1.5 py-0.5 text-[#EF4444]">
                               <AlertTriangle className="h-2.5 w-2.5" /> Collision
@@ -289,12 +304,21 @@ export function CalendarView({
 
               {/* Action buttons */}
               <div className="flex flex-wrap gap-2 font-mono text-[10px] uppercase tracking-wider">
-                <button
-                  onClick={() => onComplete(activeItem.id)}
-                  className="flex items-center gap-1 border border-[#10B981] bg-[#10B981] px-3 py-1.5 font-semibold text-black hover:bg-[#059669]"
-                >
-                  <Check className="h-3.5 w-3.5" /> Mark Done
-                </button>
+                {activeItem.status === 'soft_maybe' && onConfirm ? (
+                  <button
+                    onClick={() => onConfirm(activeItem.id)}
+                    className="flex items-center gap-1 border border-[#F59E0B] bg-[#F59E0B] px-3 py-1.5 font-semibold text-black hover:bg-[#D97706]"
+                  >
+                    <Check className="h-3.5 w-3.5" /> Lock It
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => onComplete(activeItem.id)}
+                    className="flex items-center gap-1 border border-[#10B981] bg-[#10B981] px-3 py-1.5 font-semibold text-black hover:bg-[#059669]"
+                  >
+                    <Check className="h-3.5 w-3.5" /> Mark Done
+                  </button>
+                )}
                 <button
                   onClick={() => onDefer(activeItem.id)}
                   className="flex items-center gap-1 border border-[#262626] bg-[#111111] px-2.5 py-1.5 text-[#D4D4D4] hover:border-[#EF4444] hover:text-[#EF4444]"

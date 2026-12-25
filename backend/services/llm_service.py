@@ -30,10 +30,12 @@ def extract_commitments(
     transcript: str,
     now_ist_iso: str,
     open_commitments: List[Dict[str, Any]],
+    recent_context: str = "",
 ) -> Dict[str, Any]:
     """
-    Use Sarvam 105B to extract structured Hinglish/regional commitments,
-    resolve relative IST times (kal, parso, shaam, aaj raat), detect outbound/inbound,
+    Use Sarvam 105B to scan every sentence of a Hinglish, Devanagari, English, or regional transcript,
+    extract ALL distinct commitments/events/reminders (even inside long rambling speeches),
+    stitch split speech chunks using `recent_context`, resolve exact IST times,
     match existing tasks for deferrals, and flag schedule collisions.
     """
     t0 = time.perf_counter()
@@ -52,34 +54,42 @@ def extract_commitments(
     ]
 
     system_prompt = (
-        "You are Pakka's precision commitment extraction engine for Indian ambient speech (Hinglish, English, and regional languages). "
-        "Your job is TWO-FOLD:\n"
-        "1. IGNORE pure normal conversation / small talk (traffic, weather, food, movies, cricket, opinions, greetings) with NO commitment, deadline, promise, reschedule, or promise-like polite filler.\n"
-        "   For pure casual chatter, return {\"conversation_type\": \"chatter\", \"items\": []}.\n"
-        "2. If a commitment IS buried in the middle of a longer normal conversation, IGNORE all surrounding small talk and extract ONLY the embedded commitment clause(s).\n"
-        "   Example: 'Aaj match mast tha yaar, waise suno kal subah 10 baje tak electricity bill bharna hai, baaki dinner mein kya order karein?' -> extract ONLY 'Pay electricity bill' with quote 'kal subah 10 baje tak electricity bill bharna hai'.\n"
-        "3. Still emit polite social filler statements that SOUND like promises (e.g. 'haan yaar pakka kal milte hain', 'dekhte hain weekend pe') with conversation_type 'filler' so downstream Sarvam Prism can score and visually filter them.\n\n"
+        "You are Pakka's precision commitment extraction engine for Indian ambient speech "
+        "(Devanagari Hindi, Hinglish, English, and regional languages). "
+        "Long microphone recordings often mix small talk with real tasks.\n\n"
+        "SCAN EVERY SINGLE SENTENCE carefully:\n"
+        "1. Extract EVERY distinct task, payment, call, visit, meeting, reminder, deadline, or event "
+        "into `items[]` as separate objects — even if surrounded by traffic talk, 'bye bye', 'chalo theek hai', or 'dekha jayega'.\n"
+        "   Example (Devanagari/Hinglish): 'यार आज traffic था। कल मैं तुझे 11 बजे सुबह call करता हूँ। bye। मुझे 6 बजे तक Rohan को rent भेजना है। कल uncle घर आने वाले हैं।'\n"
+        "   -> Extract 3 separate items: (1) 'Call friend' tomorrow 11:00+05:30, (2) 'Send rent money to Rohan' today 18:00+05:30, (3) 'Uncle visiting home' tomorrow.\n"
+        "2. Use `Previous chunk context` ONLY when the current transcript references something split across the previous recording chunk "
+        "(e.g., 'शाम के 3 बजे उसको याद रखना' refers to 'कल uncle आने वाले हैं' -> title 'Uncle visiting home reminder', due tomorrow 15:00+05:30).\n"
+        "3. Set `quote` to ONLY the tight commitment clause/sentence (exclude surrounding casual talk so downstream Sarvam Prism scores it accurately).\n"
+        "4. Emit polite social filler that sounds like a vague promise (e.g., 'haan yaar pakka kabhi milte hain') with conversation_type 'filler'.\n"
+        "5. ONLY return {\"conversation_type\": \"chatter\", \"items\": []} if ZERO sentences contain any task, payment, call, visit, deadline, reminder, or promise-like filler.\n\n"
         "Return STRICT JSON ONLY with keys:\n"
         "- conversation_type: 'commitment' | 'filler' | 'chatter'\n"
         "- items: array of objects, each having keys:\n"
-        "  - title (string): short actionable title (4-8 words), e.g. 'Pay electricity bill'\n"
-        "  - quote (string): ONLY the exact commitment/filler clause from transcript (exclude surrounding chatter)\n"
-        "  - direction (string): 'outbound' (speaker promises / must do) or 'inbound' (someone else promised to speaker)\n"
-        "  - counterparty (string): person/org name or 'Self'\n"
-        "  - due_iso (string or null): resolved ISO-8601 datetime with +05:30 offset using now_ist, or null if vague\n"
-        "  - matched_existing_id (string or null): id from open_commitments if rescheduling/deferring one\n"
+        "  - title (string): short actionable English title (3-8 words), e.g. 'Send rent money to Rohan'\n"
+        "  - quote (string): ONLY the tight commitment/filler clause from transcript\n"
+        "  - direction (string): 'outbound' (speaker promises / must do / household task) or 'inbound' (someone else promised / visiting / owes speaker)\n"
+        "  - counterparty (string): person/org name (e.g. 'Rohan', 'Tejan uncle', 'Friend') or 'Self'\n"
+        "  - due_iso (string or null): resolved ISO-8601 datetime with +05:30 offset using now_ist, or null if no time clue\n"
+        "  - matched_existing_id (string or null): id from open_commitments if rescheduling/updating one\n"
         "  - is_reschedule (boolean): true if postponing/rescheduling an existing task\n"
         "  - collision_with_id (string or null): id from open_commitments if due_iso is within 45 minutes of another active item\n"
-        "Rules:\n"
-        "- Resolve Hinglish relative times in IST (+05:30): aaj=same date as now_ist, kal=+1 day, parso=+2 days, subah=09:00, dopahar=13:00, shaam=18:00, raat=21:00.\n"
-        "- Never turn small talk (coffee, traffic, dinner, movies) into items unless it contains a specific scheduled commitment or promise-like filler."
+        "IST Time Rules (+05:30):\n"
+        "- aaj / आज = same date as now_ist; kal / कल = +1 day; parso / परसों = +2 days.\n"
+        "- Use exact spoken clock times! '11 बजे सुबह' -> 11:00:00+05:30, '6:00 बजे तक' -> 18:00:00+05:30 (if afternoon/evening or after current hour), '3 बजे' / 'शाम के 3 बजे' -> 15:00:00+05:30, 'सुबह' without number -> 09:00:00+05:30, 'शाम' without number -> 18:00:00+05:30, 'रात' without number -> 21:00:00+05:30."
     )
 
+    prev_block = f'Previous chunk context (last 45s): "{recent_context}"\n' if recent_context else ""
     user_prompt = (
         f"Current IST time: {now_ist_iso}\n"
+        f"{prev_block}"
         f"Open commitments: {json.dumps(open_summary, ensure_ascii=False)}\n"
         f'Transcript: "{transcript}"\n\n'
-        "Extract any genuine commitment, reschedule, or promise-like polite filler (ignoring pure small talk) "
+        "Scan every sentence and extract ALL tasks, payments, calls, visits, reminders, reschedules, or promise-like fillers "
         'into JSON {"conversation_type": "commitment"|"filler"|"chatter", "items": [...]}.'
     )
 
@@ -91,15 +101,14 @@ def extract_commitments(
                 {"role": "user", "content": user_prompt},
             ],
             temperature=0.0,
-            max_tokens=1200,
-            reasoning_effort="low",
+            max_tokens=1500,
+            reasoning_effort="medium",
             response_format={"type": "json_object"},
         )
         content = resp.choices[0].message.content or "{}"
         parsed = _parse_json_safely(content)
         items = parsed.get("items")
         if not isinstance(items, list):
-            # Some models return a single object or 'commitments'
             if isinstance(parsed.get("commitments"), list):
                 items = parsed["commitments"]
             elif parsed.get("title"):
@@ -115,11 +124,56 @@ def extract_commitments(
     except Exception as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "extract_commitments", latency, "error", str(exc))
-        # Safe minimal fallback so UI stays alive
         return {
             "conversation_type": "chatter",
             "items": [],
         }
+
+
+def force_extract_commitments(
+    transcript: str,
+    now_ist_iso: str,
+    open_commitments: List[Dict[str, Any]],
+    recent_context: str = "",
+) -> List[Dict[str, Any]]:
+    """
+    Safety-net second pass invoked ONLY when initial extraction returned 0 items
+    while Sarvam Prism independently scored hard >= 0.45.
+    """
+    t0 = time.perf_counter()
+    client = get_sarvam_client()
+    prev_block = f'Previous chunk context: "{recent_context}"\n' if recent_context else ""
+    prompt = (
+        f"Current IST time: {now_ist_iso}\n"
+        f"{prev_block}"
+        f'Transcript: "{transcript}"\n\n'
+        "Sarvam Prism detected real task/commitment intent in this speech. "
+        "Extract the concrete action(s), payment(s), call(s), visit(s), or reminder(s) with exact IST due_iso (+05:30). "
+        'Return STRICT JSON ONLY: {"items": [{"title": "...", "quote": "...", "direction": "outbound"|"inbound", "counterparty": "...", "due_iso": "...|null", "matched_existing_id": null, "is_reschedule": false, "collision_with_id": null}]}'
+    )
+    try:
+        resp = client.chat.completions(
+            model=settings.sarvam_llm_model,
+            messages=[
+                {
+                    "role": "system",
+                    "content": "You recover actionable tasks/commitments from Indian Devanagari/Hinglish speech. Return STRICT JSON with key 'items'.",
+                },
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.0,
+            max_tokens=1200,
+            reasoning_effort="medium",
+            response_format={"type": "json_object"},
+        )
+        parsed = _parse_json_safely(resp.choices[0].message.content or "{}")
+        items = parsed.get("items") if isinstance(parsed.get("items"), list) else []
+        latency = int((time.perf_counter() - t0) * 1000)
+        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "force_extract_safety_net", latency, "ok", f"{len(items)} items")
+        return items
+    except Exception as exc:
+        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "force_extract_safety_net", int((time.perf_counter() - t0) * 1000), "error", str(exc))
+        return []
 
 
 def generate_debrief_script(

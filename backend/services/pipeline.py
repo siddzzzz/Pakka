@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend.db import Commitment, UtteranceLog, now_ist_iso
 from backend.services.cowork_service import generate_first_mile_pack
-from backend.services.llm_service import extract_commitments
+from backend.services.llm_service import extract_commitments, force_extract_commitments
 from backend.services.prism_service import evaluate_deferral_risk, evaluate_sincerity
 
 
@@ -106,7 +106,18 @@ def process_utterance(
     )
     open_dicts = [serialize_commitment(c) for c in open_rows]
 
-    extraction = extract_commitments(clean, now_iso, open_dicts)
+    # Pull previous utterance from the last 45s to stitch split 25s speech chunks cleanly
+    recent_context = ""
+    last_utt = db.query(UtteranceLog).order_by(UtteranceLog.timestamp_ist.desc()).first()
+    if last_utt:
+        try:
+            age_sec = (datetime.fromisoformat(now_iso) - datetime.fromisoformat(last_utt.timestamp_ist)).total_seconds()
+            if 0 <= age_sec <= 45:
+                recent_context = (last_utt.transcript_text or "")[-250:]
+        except Exception:
+            pass
+
+    extraction = extract_commitments(clean, now_iso, open_dicts, recent_context=recent_context)
     if isinstance(extraction, dict):
         extracted = extraction.get("items") or []
         conv_type = str(extraction.get("conversation_type") or "chatter")
@@ -120,15 +131,22 @@ def process_utterance(
 
     utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
 
-    # Always run a Prism sanity check when 105B finds no commitments
+    # Prism sanity check + safety net when 105B returned 0 items
     if not extracted:
         gate = evaluate_sincerity(clean, clean)
         best_scores = gate["scores"]
-        if conv_type == "chatter" and best_scores["hard"] < 0.40:
-            best_classification = "chatter"
-        else:
-            best_classification = gate["classification"]
-    else:
+        if best_scores["hard"] >= 0.45:
+            recovered = force_extract_commitments(clean, now_iso, open_dicts, recent_context=recent_context)
+            if recovered:
+                extracted = recovered
+                conv_type = "commitment"
+        if not extracted:
+            if conv_type == "chatter" and best_scores["hard"] < 0.40:
+                best_classification = "chatter"
+            else:
+                best_classification = gate["classification"]
+
+    if extracted:
         for item in extracted:
             quote = (item.get("quote") or clean).strip()
             title = (item.get("title") or quote[:64]).strip()
@@ -163,11 +181,12 @@ def process_utterance(
                     best_scores = {"hard": 0.90, "soft": 0.08, "filler": 0.02}
                     continue
 
-            # Prism Gate 1: Sincerity
-            gate = evaluate_sincerity(quote, clean)
+            # Prism Gate 1: score ONLY the tight extracted quote so rambling chatter doesn't dilute probability
+            prism_context = f"Task: {title}. Statement: {quote}"
+            gate = evaluate_sincerity(quote, prism_context)
             cls = gate["classification"]
             scores = gate["scores"]
-            if scores["hard"] >= best_scores["hard"] or best_classification == "none":
+            if best_classification == "none" or scores["hard"] >= best_scores["hard"]:
                 best_classification = cls
                 best_scores = scores
 

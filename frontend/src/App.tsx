@@ -428,6 +428,7 @@ export default function App() {
   }
 
   const allScheduled = [...ledger.outbound, ...ledger.inbound]
+  const allCalendarItems = [...ledger.outbound, ...ledger.inbound, ...ledger.soft_maybe]
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-black text-white">
@@ -437,7 +438,7 @@ export default function App() {
           setActiveTab(t)
           if (t === 'stack') refreshAll()
         }}
-        scheduledCount={allScheduled.length}
+        scheduledCount={allCalendarItems.length}
         collisionCount={ledger.collision_count}
         micState={micState}
         onToggleMic={handleToggleMic}
@@ -494,9 +495,10 @@ export default function App() {
 
         {activeTab === 'calendar' && (
           <CalendarView
-            commitments={allScheduled}
+            commitments={allCalendarItems}
             languages={languages}
             selectedLang={selectedLang}
+            onConfirm={handleConfirm}
             onComplete={handleComplete}
             onDefer={handleDefer}
             onTranslate={handleTranslate}
