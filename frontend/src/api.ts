@@ -1,0 +1,137 @@
+import type {
+  BenchmarkResult,
+  Commitment,
+  DebriefResponse,
+  IngestResponse,
+  LanguageInfo,
+  LedgerResponse,
+  TelemetrySummary,
+} from './types'
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init)
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`
+    try {
+      const data = await res.json()
+      if (data?.detail) detail = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)
+    } catch {
+      // ignore
+    }
+    throw new Error(detail)
+  }
+  return res.json() as Promise<T>
+}
+
+export const api = {
+  health: () => req<{ status: string; active_products: number; total_products: number }>('/api/health'),
+  languages: () => req<{ languages: LanguageInfo[]; default: string }>('/api/languages'),
+  ledger: () => req<LedgerResponse>('/api/ledger'),
+  telemetry: () => req<TelemetrySummary>('/api/telemetry'),
+
+  ingestText: (text: string, language_code: string, source_type = 'manual_text') =>
+    req<IngestResponse>('/api/ingest-text', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, language_code, source_type, stt_engine: 'text' }),
+    }),
+
+  ingestAudio: (blob: Blob, mode: 'dictate' | 'saaras', language_code: string) => {
+    const fd = new FormData()
+    fd.append('file', blob, 'ambient_segment.wav')
+    fd.append('mode', mode)
+    fd.append('language_code', language_code)
+    return req<IngestResponse>('/api/ingest-audio', { method: 'POST', body: fd })
+  },
+
+  ingestDocument: (file: File, language_code: string) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('language_code', language_code)
+    return req<IngestResponse>('/api/ingest-document', { method: 'POST', body: fd })
+  },
+
+  confirmCommitment: (id: string) => req<Commitment>(`/api/commitments/${id}/confirm`, { method: 'POST' }),
+
+  completeCommitment: (id: string) => req<Commitment>(`/api/commitments/${id}/complete`, { method: 'POST' }),
+
+  deferCommitment: (id: string, reason = 'Will do it later') =>
+    req<{ commitment: Commitment; circuit_breaker_triggered: boolean; deferral_risk_prob: number }>(
+      `/api/commitments/${id}/defer`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      },
+    ),
+
+  translateDraft: (id: string, target_language_code: string) =>
+    req<{ commitment: Commitment; translated_text: string; target_language_code: string }>(
+      `/api/commitments/${id}/translate`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_language_code }),
+      },
+    ),
+
+  startCircuitBreaker: (id: string, language_code = 'hi-IN') =>
+    req<{
+      commitment: Commitment
+      session_id: string
+      agent_mode: string
+      opening_line: string
+      audio_base64: string | null
+      audio_format: string
+      tts_engine: string
+      voice_agent_meta: Record<string, unknown>
+    }>(`/api/circuit-breaker/${id}/start?language_code=${encodeURIComponent(language_code)}`, {
+      method: 'POST',
+    }),
+
+  respondCircuitBreaker: (id: string, user_message: string, language_code: string, mark_unlocked = false) =>
+    req<{
+      reply_text: string
+      audio_base64: string | null
+      audio_format: string
+      commitment: Commitment
+      unlocked: boolean
+    }>(`/api/circuit-breaker/${id}/respond`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_message, language_code, mark_unlocked }),
+    }),
+
+  registerVoiceClone: (file: File, name = 'Future-You') => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('name', name)
+    return req<{ voice_id: string; name: string; status: string }>('/api/voice-clone/register', {
+      method: 'POST',
+      body: fd,
+    })
+  },
+
+  generateDebrief: (language_code: string, use_cloned_voice = false) =>
+    req<DebriefResponse>('/api/debrief/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language_code, use_cloned_voice }),
+    }),
+
+  runDemoReplay: (live = true, reset_first = false) =>
+    req<{ steps_completed: number; results: IngestResponse[] }>('/api/demo/replay', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ live, reset_first }),
+    }),
+
+  verifyCommitment: (commitment_id?: string, transcript?: string) =>
+    req<BenchmarkResult>('/api/benchmark/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ commitment_id, transcript }),
+    }),
+
+  latestBenchmark: () => req<BenchmarkResult | { status: string }>('/api/benchmark/latest'),
+}

@@ -1,0 +1,524 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any, Dict, List
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from sqlalchemy.orm import Session
+
+from backend.config import SUPPORTED_LANGUAGES, settings
+from backend.db import (
+    Commitment,
+    DailySummary,
+    SessionLocal,
+    UtteranceLog,
+    get_db,
+    init_db,
+    now_ist,
+    now_ist_iso,
+)
+from backend.schemas import (
+    CircuitBreakerRespondRequest,
+    DebriefRequest,
+    DeferRequest,
+    DemoReplayRequest,
+    IngestTextRequest,
+    TranslateRequest,
+    VerifyRequest,
+)
+from backend.services.clone_service import register_cloned_voice, synthesize_cloned_nudge
+from backend.services.cowork_service import generate_first_mile_pack
+from backend.services.demo_service import DEMO_SCENARIOS
+from backend.services.doc_service import parse_document_bytes
+from backend.services.llm_service import generate_debrief_script
+from backend.services.pipeline import process_utterance, serialize_commitment, serialize_utterance
+from backend.services.prism_service import evaluate_deferral_risk
+from backend.services.stt_service import transcribe_ephemeral
+from backend.services.telemetry import get_telemetry_summary
+from backend.services.token_factory_service import get_latest_benchmark, verify_with_token_factory
+from backend.services.translate_service import translate_text
+from backend.services.tts_service import synthesize_speech
+from backend.services.voice_agent_service import respond_circuit_breaker, start_circuit_breaker_session
+
+
+class ConnectionManager:
+    def __init__(self) -> None:
+        self.active: List[WebSocket] = []
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self.active.append(ws)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        if ws in self.active:
+            self.active.remove(ws)
+
+    async def broadcast(self, event: Dict[str, Any]) -> None:
+        stale: List[WebSocket] = []
+        for ws in self.active:
+            try:
+                await ws.send_json(event)
+            except Exception:
+                stale.append(ws)
+        for ws in stale:
+            self.disconnect(ws)
+
+
+ws_manager = ConnectionManager()
+
+
+async def reminder_ticker() -> None:
+    """Lightweight 30-second background scheduler for T-15m / T-0 reminders & inbound overdue chases."""
+    while True:
+        await asyncio.sleep(30)
+        db = SessionLocal()
+        try:
+            current = now_ist()
+            rows = (
+                db.query(Commitment)
+                .filter(Commitment.status.in_(["scheduled", "circuit_broken"]), Commitment.reminder_sent == False)  # noqa: E712
+                .all()
+            )
+            for c in rows:
+                if not c.due_iso:
+                    continue
+                try:
+                    due_dt = datetime.fromisoformat(c.due_iso)
+                    delta_min = (due_dt - current).total_seconds() / 60.0
+                    if -60 <= delta_min <= 15:
+                        c.reminder_sent = True
+                        db.commit()
+                        await ws_manager.broadcast(
+                            {
+                                "type": "REMINDER_FIRED",
+                                "commitment": serialize_commitment(c),
+                                "minutes_until_due": round(delta_min),
+                            }
+                        )
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        finally:
+            db.close()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    task = asyncio.create_task(reminder_ticker())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+app = FastAPI(
+    title="Pakka API",
+    description="Privacy-first ambient Hinglish commitment agent powered by Sarvam AI.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins_list + ["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/api/health")
+def health(db: Session = Depends(get_db)):
+    tel = get_telemetry_summary(db)
+    return {
+        "status": "ok",
+        "app": "pakka",
+        "env": settings.pakka_app_env,
+        "key_configured": bool(settings.sarvam_api_key),
+        "active_products": tel["active_products"],
+        "total_products": tel["total_products"],
+        "timezone": settings.pakka_timezone,
+    }
+
+
+@app.get("/api/languages")
+def list_languages():
+    return {"languages": SUPPORTED_LANGUAGES, "default": settings.pakka_default_language}
+
+
+@app.get("/api/telemetry")
+def telemetry(db: Session = Depends(get_db)):
+    return get_telemetry_summary(db)
+
+
+@app.post("/api/ingest-text")
+async def ingest_text(payload: IngestTextRequest, db: Session = Depends(get_db)):
+    res = process_utterance(
+        db=db,
+        transcript=payload.text,
+        source_type=payload.source_type,
+        stt_engine=payload.stt_engine,
+        detected_lang=payload.language_code,
+        audio_purged=True,
+    )
+    for ev in res["events_emitted"]:
+        await ws_manager.broadcast(ev)
+    return res
+
+
+@app.post("/api/ingest-audio")
+async def ingest_audio(
+    file: UploadFile = File(...),
+    mode: str = Form("dictate"),
+    language_code: str = Form("hi-IN"),
+    db: Session = Depends(get_db),
+):
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty audio payload")
+    stt_res = transcribe_ephemeral(
+        audio_bytes=raw,
+        filename=file.filename or "segment.wav",
+        mode=mode,
+        language_code=language_code,
+    )
+    # Explicitly drop raw bytes reference immediately after STT
+    del raw
+    transcript = stt_res["transcript"]
+    if not transcript:
+        raise HTTPException(status_code=422, detail="No speech recognized in segment")
+
+    res = process_utterance(
+        db=db,
+        transcript=transcript,
+        source_type="ambient_mic",
+        stt_engine=stt_res["stt_engine"],
+        detected_lang=stt_res["detected_lang"],
+        audio_purged=True,
+    )
+    for ev in res["events_emitted"]:
+        await ws_manager.broadcast(ev)
+    return res
+
+
+@app.post("/api/ingest-document")
+async def ingest_document(
+    file: UploadFile = File(...),
+    language_code: str = Form("en-IN"),
+    db: Session = Depends(get_db),
+):
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty document payload")
+    try:
+        parsed = parse_document_bytes(
+            file_bytes=raw,
+            filename=file.filename or "notice.pdf",
+            language_code=language_code,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Document AI failed: {exc}") from exc
+    finally:
+        del raw
+
+    if not parsed["text"]:
+        raise HTTPException(status_code=422, detail="No text extracted from document")
+
+    res = process_utterance(
+        db=db,
+        transcript=parsed["text"][:3000],
+        source_type="document_ai",
+        stt_engine="document_ai",
+        detected_lang=language_code,
+        audio_purged=True,
+    )
+    for ev in res["events_emitted"]:
+        await ws_manager.broadcast(ev)
+    return res
+
+
+@app.get("/api/ledger")
+def get_ledger(db: Session = Depends(get_db)):
+    all_c = db.query(Commitment).order_by(Commitment.created_at.desc()).all()
+    all_u = db.query(UtteranceLog).order_by(UtteranceLog.timestamp_ist.desc()).limit(50).all()
+
+    outbound = [serialize_commitment(c) for c in all_c if c.direction == "outbound" and c.status in ("scheduled", "circuit_broken")]
+    inbound = [serialize_commitment(c) for c in all_c if c.direction == "inbound" and c.status in ("scheduled", "circuit_broken")]
+    soft_maybe = [serialize_commitment(c) for c in all_c if c.status == "soft_maybe"]
+    completed = [serialize_commitment(c) for c in all_c if c.status == "completed"][:20]
+
+    fillers_blocked = sum(1 for u in all_u if u.classification == "filler")
+    collision_count = sum(1 for c in outbound + inbound if c["collision_with_id"])
+
+    return {
+        "outbound": outbound,
+        "inbound": inbound,
+        "soft_maybe": soft_maybe,
+        "completed": completed,
+        "recent_utterances": [serialize_utterance(u) for u in all_u],
+        "audio_purged_count": len(all_u),
+        "fillers_blocked_count": fillers_blocked,
+        "collision_count": collision_count,
+    }
+
+
+@app.post("/api/commitments/{commitment_id}/confirm")
+def confirm_commitment(commitment_id: str, db: Session = Depends(get_db)):
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    c.status = "scheduled"
+    if not c.cowork_draft_text:
+        pack = generate_first_mile_pack(c.title, c.title, c.direction, c.counterparty, c.due_iso)
+        c.cowork_draft_text = pack["cowork_draft_text"]
+        c.gcal_url = pack["gcal_url"]
+        c.whatsapp_url = pack["whatsapp_url"]
+        c.ics_payload = pack["ics_payload"]
+    db.commit()
+    db.refresh(c)
+    return serialize_commitment(c)
+
+
+@app.post("/api/commitments/{commitment_id}/complete")
+def complete_commitment(commitment_id: str, db: Session = Depends(get_db)):
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    c.status = "completed"
+    db.commit()
+    db.refresh(c)
+    return serialize_commitment(c)
+
+
+@app.post("/api/commitments/{commitment_id}/defer")
+async def defer_commitment(commitment_id: str, payload: DeferRequest, db: Session = Depends(get_db)):
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    c.deferral_count = int(c.deferral_count or 0) + 1
+    if payload.new_due_iso:
+        c.due_iso = payload.new_due_iso
+    risk = evaluate_deferral_risk(c.title, c.deferral_count, payload.reason)
+    c.deferral_risk_prob = risk["procrastination_loop"]
+    triggered = risk["trigger_circuit_breaker"]
+    if triggered:
+        c.status = "circuit_broken"
+    db.commit()
+    db.refresh(c)
+    serialized = serialize_commitment(c)
+    if triggered:
+        await ws_manager.broadcast({"type": "CIRCUIT_BREAKER_TRIGGERED", "commitment": serialized})
+    return {
+        "commitment": serialized,
+        "circuit_breaker_triggered": triggered,
+        "deferral_risk_prob": risk["procrastination_loop"],
+    }
+
+
+@app.post("/api/commitments/{commitment_id}/translate")
+def translate_commitment_draft(commitment_id: str, payload: TranslateRequest, db: Session = Depends(get_db)):
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    source_text = c.cowork_draft_text or c.title
+    res = translate_text(source_text, target_language_code=payload.target_language_code)
+    c.cowork_draft_localized = res["translated_text"]
+    c.localized_lang = res["target_language_code"]
+    db.commit()
+    db.refresh(c)
+    return {
+        "commitment": serialize_commitment(c),
+        "translated_text": res["translated_text"],
+        "target_language_code": res["target_language_code"],
+        "model": res["model"],
+    }
+
+
+@app.get("/api/commitments/{commitment_id}/ics")
+def download_ics(commitment_id: str, db: Session = Depends(get_db)):
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c or not c.ics_payload:
+        raise HTTPException(status_code=404, detail="ICS payload not found")
+    return Response(
+        content=c.ics_payload,
+        media_type="text/calendar",
+        headers={"Content-Disposition": f'attachment; filename="pakka-{c.id}.ics"'},
+    )
+
+
+@app.post("/api/circuit-breaker/{commitment_id}/start")
+def circuit_breaker_start(commitment_id: str, language_code: str = "hi-IN", db: Session = Depends(get_db)):
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    session = start_circuit_breaker_session(
+        title=c.title,
+        deferral_count=max(2, int(c.deferral_count or 0)),
+        deferral_risk_prob=float(c.deferral_risk_prob or 0.8),
+        language_code=language_code,
+    )
+    return {"commitment": serialize_commitment(c), **session}
+
+
+@app.post("/api/circuit-breaker/{commitment_id}/respond")
+def circuit_breaker_respond(
+    commitment_id: str,
+    payload: CircuitBreakerRespondRequest,
+    db: Session = Depends(get_db),
+):
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    res = respond_circuit_breaker(c.title, payload.user_message, language_code=payload.language_code)
+    if payload.mark_unlocked:
+        c.status = "scheduled"
+        c.deferral_count = 0
+        c.cowork_draft_text = f"{payload.user_message.strip()}\n\n(Unlocked via 60s Voice Agent Circuit Breaker)"
+        db.commit()
+        db.refresh(c)
+    return {**res, "commitment": serialize_commitment(c), "unlocked": payload.mark_unlocked}
+
+
+@app.post("/api/voice-clone/register")
+async def voice_clone_register(
+    file: UploadFile = File(...),
+    name: str = Form("Pakka Future-You"),
+    language_code: str = Form("hi-IN"),
+):
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty audio sample")
+    try:
+        return register_cloned_voice(raw, filename=file.filename or "sample.wav", name=name, language=language_code)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Voice cloning failed: {exc}") from exc
+    finally:
+        del raw
+
+
+@app.post("/api/debrief/generate")
+def generate_debrief(payload: DebriefRequest, db: Session = Depends(get_db)):
+    all_c = db.query(Commitment).all()
+    all_u = db.query(UtteranceLog).all()
+
+    outbound = [serialize_commitment(c) for c in all_c if c.direction == "outbound" and c.status in ("scheduled", "circuit_broken")]
+    inbound = [serialize_commitment(c) for c in all_c if c.direction == "inbound" and c.status in ("scheduled", "circuit_broken")]
+    soft_maybe = [c for c in all_c if c.status == "soft_maybe"]
+    completed = [c for c in all_c if c.status == "completed"]
+
+    stats = {
+        "locked": len(outbound),
+        "inbound": len(inbound),
+        "soft_maybe": len(soft_maybe),
+        "fillers_blocked": sum(1 for u in all_u if u.classification == "filler"),
+        "collisions": sum(1 for c in outbound + inbound if c["collision_with_id"]),
+        "completed": len(completed),
+    }
+
+    synth = generate_debrief_script(stats, outbound, inbound, language_code=payload.language_code)
+    spoken_script = synth["spoken_script"]
+    if payload.language_code not in ("hi-IN", "en-IN"):
+        tr = translate_text(spoken_script, target_language_code=payload.language_code)
+        spoken_script = tr["translated_text"]
+
+    audio_res = (
+        synthesize_cloned_nudge(spoken_script, language_code=payload.language_code)
+        if payload.use_cloned_voice
+        else {"audio_base64": None}
+    )
+    if not audio_res.get("audio_base64"):
+        audio_res = synthesize_speech(spoken_script, language_code=payload.language_code)
+
+    summary = DailySummary(
+        id=f"deb_{uuid.uuid4().hex[:10]}",
+        date_ist=now_ist_iso()[:10],
+        summary_markdown=synth["summary_markdown"],
+        stats_json=json.dumps(stats),
+        audio_base64=audio_res.get("audio_base64"),
+        language_code=payload.language_code,
+        created_at=now_ist_iso(),
+    )
+    db.add(summary)
+    db.commit()
+
+    return {
+        "id": summary.id,
+        "date_ist": summary.date_ist,
+        "summary_markdown": synth["summary_markdown"],
+        "spoken_script": spoken_script,
+        "stats": stats,
+        "audio_base64": audio_res.get("audio_base64"),
+        "audio_format": audio_res.get("format", "wav"),
+        "tts_engine": audio_res.get("engine", "bulbul"),
+        "language_code": payload.language_code,
+    }
+
+
+@app.post("/api/demo/replay")
+async def demo_replay(payload: DemoReplayRequest, db: Session = Depends(get_db)):
+    if payload.reset_first:
+        db.query(Commitment).delete()
+        db.query(UtteranceLog).delete()
+        db.commit()
+
+    results = []
+    for scenario in DEMO_SCENARIOS:
+        res = process_utterance(
+            db=db,
+            transcript=scenario["text"],
+            source_type="demo_replay",
+            stt_engine=scenario["stt_engine"],
+            detected_lang=scenario["language_code"],
+            audio_purged=True,
+        )
+        results.append(res)
+        await ws_manager.broadcast({"type": "INGEST_UPDATE", "data": res})
+        for ev in res["events_emitted"]:
+            await ws_manager.broadcast(ev)
+
+    return {"steps_completed": len(results), "results": results}
+
+
+@app.post("/api/benchmark/verify")
+def benchmark_verify(payload: VerifyRequest, db: Session = Depends(get_db)):
+    transcript = payload.transcript or ""
+    title = ""
+    if payload.commitment_id:
+        c = db.query(Commitment).filter(Commitment.id == payload.commitment_id).first()
+        if not c:
+            raise HTTPException(status_code=404, detail="Commitment not found")
+        title = c.title
+        if not transcript and c.utterance_id:
+            u = db.query(UtteranceLog).filter(UtteranceLog.id == c.utterance_id).first()
+            if u:
+                transcript = u.transcript_text
+        if not transcript:
+            transcript = c.title
+    if not transcript:
+        raise HTTPException(status_code=400, detail="Provide commitment_id or transcript")
+    return verify_with_token_factory(transcript=transcript, commitment_title=title)
+
+
+@app.get("/api/benchmark/latest")
+def benchmark_latest():
+    return get_latest_benchmark()
+
+
+@app.websocket("/ws/events")
+async def websocket_events(ws: WebSocket):
+    await ws_manager.connect(ws)
+    try:
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        ws_manager.disconnect(ws)
+    except Exception:
+        ws_manager.disconnect(ws)

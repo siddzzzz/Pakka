@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime
+from typing import Any, Dict, List
+
+from sqlalchemy.orm import Session
+
+from backend.db import Commitment, UtteranceLog, now_ist_iso
+from backend.services.cowork_service import generate_first_mile_pack
+from backend.services.llm_service import extract_commitments
+from backend.services.prism_service import evaluate_deferral_risk, evaluate_sincerity
+
+
+def serialize_utterance(u: UtteranceLog) -> Dict[str, Any]:
+    try:
+        scores = json.loads(u.prism_scores_json)
+    except Exception:
+        scores = {"hard": 0.0, "soft": 0.0, "filler": 1.0}
+    return {
+        "id": u.id,
+        "timestamp_ist": u.timestamp_ist,
+        "source_type": u.source_type,
+        "stt_engine": u.stt_engine,
+        "detected_lang": u.detected_lang,
+        "transcript_text": u.transcript_text,
+        "audio_purged": bool(u.audio_purged),
+        "classification": u.classification,
+        "prism_scores": scores,
+    }
+
+
+def serialize_commitment(c: Commitment) -> Dict[str, Any]:
+    return {
+        "id": c.id,
+        "utterance_id": c.utterance_id,
+        "title": c.title,
+        "direction": c.direction,
+        "counterparty": c.counterparty,
+        "due_iso": c.due_iso,
+        "status": c.status,
+        "sincerity_prob": round(float(c.sincerity_prob or 0.0), 4),
+        "deferral_count": int(c.deferral_count or 0),
+        "deferral_risk_prob": round(float(c.deferral_risk_prob or 0.0), 4),
+        "collision_with_id": c.collision_with_id,
+        "cowork_draft_text": c.cowork_draft_text,
+        "cowork_draft_localized": c.cowork_draft_localized,
+        "localized_lang": c.localized_lang,
+        "gcal_url": c.gcal_url,
+        "whatsapp_url": c.whatsapp_url,
+        "ics_payload": c.ics_payload,
+        "reminder_sent": bool(c.reminder_sent),
+        "created_at": c.created_at,
+    }
+
+
+def _detect_collision(db: Session, due_iso: str | None, exclude_id: str | None = None) -> str | None:
+    if not due_iso:
+        return None
+    try:
+        target = datetime.fromisoformat(due_iso)
+    except Exception:
+        return None
+    active = db.query(Commitment).filter(Commitment.status.in_(["scheduled", "circuit_broken"])).all()
+    for other in active:
+        if exclude_id and other.id == exclude_id:
+            continue
+        if not other.due_iso:
+            continue
+        try:
+            odt = datetime.fromisoformat(other.due_iso)
+            if abs((target - odt).total_seconds()) <= 45 * 60:
+                return other.id
+        except Exception:
+            continue
+    return None
+
+
+def process_utterance(
+    db: Session,
+    transcript: str,
+    source_type: str = "manual_text",
+    stt_engine: str = "text",
+    detected_lang: str = "hi-IN",
+    audio_purged: bool = True,
+) -> Dict[str, Any]:
+    """
+    Core Pakka pipeline:
+    Transcript -> Sarvam 105B (extract + IST resolve + collision)
+               -> Sarvam Prism Gate 1 (sincerity)
+               -> Deferral match -> Sarvam Prism Gate 2 (loop risk)
+               -> Cowork First-Mile Action Pack (for hard commitments)
+               -> SQLite persistence + WS events
+    """
+    clean = (transcript or "").strip()
+    now_iso = now_ist_iso()
+    events_emitted: List[Dict[str, Any]] = []
+
+    open_rows = (
+        db.query(Commitment)
+        .filter(Commitment.status.in_(["scheduled", "soft_maybe", "circuit_broken"]))
+        .order_by(Commitment.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    open_dicts = [serialize_commitment(c) for c in open_rows]
+
+    extracted = extract_commitments(clean, now_iso, open_dicts)
+
+    best_classification = "none"
+    best_scores = {"hard": 0.05, "soft": 0.15, "filler": 0.80}
+    created_or_updated: List[Commitment] = []
+
+    utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
+
+    # Always score at least once through Prism if 105B emitted nothing (so UI shows live filler bar!)
+    if not extracted:
+        gate = evaluate_sincerity(clean, clean)
+        best_classification = gate["classification"]
+        best_scores = gate["scores"]
+    else:
+        for item in extracted:
+            quote = (item.get("quote") or clean).strip()
+            title = (item.get("title") or quote[:64]).strip()
+            direction = item.get("direction") if item.get("direction") in ("outbound", "inbound") else "outbound"
+            counterparty = item.get("counterparty") or ("Self" if direction == "outbound" else "Contact")
+            due_iso = item.get("due_iso")
+            matched_id = item.get("matched_existing_id")
+            is_reschedule = bool(item.get("is_reschedule"))
+
+            # Handle reschedule/deferral on an existing commitment
+            if matched_id and is_reschedule:
+                existing = db.query(Commitment).filter(Commitment.id == matched_id).first()
+                if existing:
+                    existing.deferral_count = int(existing.deferral_count or 0) + 1
+                    risk = evaluate_deferral_risk(existing.title, existing.deferral_count, quote)
+                    existing.deferral_risk_prob = risk["procrastination_loop"]
+                    if due_iso:
+                        existing.due_iso = due_iso
+                    existing.collision_with_id = _detect_collision(db, existing.due_iso, exclude_id=existing.id)
+                    if risk["trigger_circuit_breaker"]:
+                        existing.status = "circuit_broken"
+                        events_emitted.append(
+                            {
+                                "type": "CIRCUIT_BREAKER_TRIGGERED",
+                                "commitment": serialize_commitment(existing),
+                            }
+                        )
+                    db.commit()
+                    db.refresh(existing)
+                    created_or_updated.append(existing)
+                    best_classification = "hard"
+                    best_scores = {"hard": 0.90, "soft": 0.08, "filler": 0.02}
+                    continue
+
+            # Prism Gate 1: Sincerity
+            gate = evaluate_sincerity(quote, clean)
+            cls = gate["classification"]
+            scores = gate["scores"]
+            if scores["hard"] >= best_scores["hard"] or best_classification == "none":
+                best_classification = cls
+                best_scores = scores
+
+            # Polite fillers are NOT added to Promise Ledger — only shown struck-through in Live Prism Stream
+            if cls == "filler":
+                continue
+
+            collision_id = item.get("collision_with_id") or _detect_collision(db, due_iso)
+            if collision_id:
+                valid_col = db.query(Commitment).filter(Commitment.id == collision_id).first()
+                if not valid_col:
+                    collision_id = None
+
+            cowork_data = {
+                "cowork_draft_text": None,
+                "gcal_url": None,
+                "whatsapp_url": None,
+                "ics_payload": None,
+            }
+            if cls == "hard":
+                cowork_data = generate_first_mile_pack(title, quote, direction, counterparty, due_iso)
+
+            c = Commitment(
+                id=f"cmt_{uuid.uuid4().hex[:10]}",
+                utterance_id=utterance_id,
+                title=title,
+                direction=direction,
+                counterparty=counterparty,
+                due_iso=due_iso,
+                status=gate["status"],
+                sincerity_prob=gate["sincerity_prob"],
+                deferral_count=0,
+                deferral_risk_prob=0.0,
+                collision_with_id=collision_id,
+                cowork_draft_text=cowork_data.get("cowork_draft_text"),
+                gcal_url=cowork_data.get("gcal_url"),
+                whatsapp_url=cowork_data.get("whatsapp_url"),
+                ics_payload=cowork_data.get("ics_payload"),
+                reminder_sent=False,
+                created_at=now_iso,
+            )
+            db.add(c)
+            db.commit()
+            db.refresh(c)
+            created_or_updated.append(c)
+
+            if collision_id:
+                events_emitted.append(
+                    {
+                        "type": "COLLISION_DETECTED",
+                        "commitment": serialize_commitment(c),
+                        "collision_with_id": collision_id,
+                    }
+                )
+
+    utt = UtteranceLog(
+        id=utterance_id,
+        timestamp_ist=now_iso,
+        source_type=source_type,
+        stt_engine=stt_engine,
+        detected_lang=detected_lang,
+        transcript_text=clean,
+        audio_purged=audio_purged,
+        classification=best_classification,
+        prism_scores_json=json.dumps(best_scores),
+    )
+    db.add(utt)
+    db.commit()
+    db.refresh(utt)
+
+    return {
+        "utterance": serialize_utterance(utt),
+        "commitments": [serialize_commitment(c) for c in created_or_updated],
+        "audio_purged": True,
+        "bytes_saved": 0,
+        "events_emitted": events_emitted,
+    }
