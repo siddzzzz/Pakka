@@ -62,7 +62,7 @@ def _detect_collision(db: Session, due_iso: str | None, exclude_id: str | None =
         target = datetime.fromisoformat(due_iso)
     except Exception:
         return None
-    active = db.query(Commitment).filter(Commitment.status.in_(["scheduled", "circuit_broken"])).all()
+    active = db.query(Commitment).filter(Commitment.status.in_(["scheduled", "circuit_broken", "soft_maybe"])).all()
     for other in active:
         if exclude_id and other.id == exclude_id:
             continue
@@ -112,8 +112,8 @@ def process_utterance(
     if last_utt:
         try:
             age_sec = (datetime.fromisoformat(now_iso) - datetime.fromisoformat(last_utt.timestamp_ist)).total_seconds()
-            if 0 <= age_sec <= 45:
-                recent_context = (last_utt.transcript_text or "")[-250:]
+            if 0 <= age_sec <= 60:
+                recent_context = (last_utt.transcript_text or "")[-300:]
         except Exception:
             pass
 
@@ -155,6 +155,50 @@ def process_utterance(
             due_iso = item.get("due_iso")
             matched_id = item.get("matched_existing_id")
             is_reschedule = bool(item.get("is_reschedule"))
+            is_update = bool(item.get("is_update"))
+
+            # Handle cross-chunk completion/update merging into an existing incomplete commitment
+            if matched_id and is_update and not is_reschedule:
+                existing = db.query(Commitment).filter(Commitment.id == matched_id).first()
+                if existing:
+                    if title:
+                        existing.title = title
+                    if counterparty:
+                        existing.counterparty = counterparty
+                    if direction in ("outbound", "inbound"):
+                        existing.direction = direction
+                    if due_iso:
+                        existing.due_iso = due_iso
+                    prism_context = f"Task: {existing.title}. Statement: {quote}"
+                    gate = evaluate_sincerity(quote, prism_context)
+                    existing.sincerity_prob = gate["sincerity_prob"]
+                    if gate["classification"] == "hard" and existing.status == "soft_maybe":
+                        existing.status = "scheduled"
+                    if existing.status == "scheduled":
+                        pack = generate_first_mile_pack(
+                            existing.title, quote, existing.direction, existing.counterparty, existing.due_iso
+                        )
+                        existing.cowork_draft_text = pack.get("cowork_draft_text")
+                        existing.gcal_url = pack.get("gcal_url")
+                        existing.whatsapp_url = pack.get("whatsapp_url")
+                        existing.ics_payload = pack.get("ics_payload")
+                    col_id = _detect_collision(db, existing.due_iso, exclude_id=existing.id)
+                    existing.collision_with_id = col_id
+                    db.commit()
+                    db.refresh(existing)
+                    created_or_updated.append(existing)
+                    if col_id:
+                        events_emitted.append(
+                            {
+                                "type": "COLLISION_DETECTED",
+                                "commitment": serialize_commitment(existing),
+                                "collision_with_id": col_id,
+                            }
+                        )
+                    if best_classification == "none" or gate["scores"]["hard"] >= best_scores["hard"]:
+                        best_classification = gate["classification"]
+                        best_scores = gate["scores"]
+                    continue
 
             # Handle reschedule/deferral on an existing commitment
             if matched_id and is_reschedule:
@@ -234,6 +278,10 @@ def process_utterance(
             created_or_updated.append(c)
 
             if collision_id:
+                other = db.query(Commitment).filter(Commitment.id == collision_id).first()
+                if other and not other.collision_with_id:
+                    other.collision_with_id = c.id
+                    db.commit()
                 events_emitted.append(
                     {
                         "type": "COLLISION_DETECTED",

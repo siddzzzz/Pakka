@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import json
 import re
 import time
@@ -54,43 +55,42 @@ def extract_commitments(
     ]
 
     system_prompt = (
-        "You are Pakka's precision commitment extraction engine for Indian ambient speech "
-        "(Devanagari Hindi, Hinglish, English, and regional languages). "
-        "Long microphone recordings often mix small talk with real tasks.\n\n"
-        "SCAN EVERY SINGLE SENTENCE carefully:\n"
-        "1. Extract EVERY distinct task, payment, call, visit, meeting, reminder, deadline, or event "
-        "into `items[]` as separate objects — even if surrounded by traffic talk, 'bye bye', 'chalo theek hai', or 'dekha jayega'.\n"
-        "   Example (Devanagari/Hinglish): 'यार आज traffic था। कल मैं तुझे 11 बजे सुबह call करता हूँ। bye। मुझे 6 बजे तक Rohan को rent भेजना है। कल uncle घर आने वाले हैं।'\n"
-        "   -> Extract 3 separate items: (1) 'Call friend' tomorrow 11:00+05:30, (2) 'Send rent money to Rohan' today 18:00+05:30, (3) 'Uncle visiting home' tomorrow.\n"
-        "2. Use `Previous chunk context` ONLY when the current transcript references something split across the previous recording chunk "
-        "(e.g., 'शाम के 3 बजे उसको याद रखना' refers to 'कल uncle आने वाले हैं' -> title 'Uncle visiting home reminder', due tomorrow 15:00+05:30).\n"
-        "3. Set `quote` to ONLY the tight commitment clause/sentence (exclude surrounding casual talk so downstream Sarvam Prism scores it accurately).\n"
-        "4. Emit polite social filler that sounds like a vague promise (e.g., 'haan yaar pakka kabhi milte hain') with conversation_type 'filler'.\n"
-        "5. ONLY return {\"conversation_type\": \"chatter\", \"items\": []} if ZERO sentences contain any task, payment, call, visit, deadline, reminder, or promise-like filler.\n\n"
-        "Return STRICT JSON ONLY with keys:\n"
-        "- conversation_type: 'commitment' | 'filler' | 'chatter'\n"
-        "- items: array of objects, each having keys:\n"
-        "  - title (string): short actionable English title (3-8 words), e.g. 'Send rent money to Rohan'\n"
-        "  - quote (string): ONLY the tight commitment/filler clause from transcript\n"
-        "  - direction (string): 'outbound' (speaker promises / must do / household task) or 'inbound' (someone else promised / visiting / owes speaker)\n"
-        "  - counterparty (string): person/org name (e.g. 'Rohan', 'Tejan uncle', 'Friend') or 'Self'\n"
-        "  - due_iso (string or null): resolved ISO-8601 datetime with +05:30 offset using now_ist, or null if no time clue\n"
-        "  - matched_existing_id (string or null): id from open_commitments if rescheduling/updating one\n"
-        "  - is_reschedule (boolean): true if postponing/rescheduling an existing task\n"
-        "  - collision_with_id (string or null): id from open_commitments if due_iso is within 45 minutes of another active item\n"
-        "IST Time Rules (+05:30):\n"
-        "- aaj / आज = same date as now_ist; kal / कल = +1 day; parso / परसों = +2 days.\n"
-        "- Use exact spoken clock times! '11 बजे सुबह' -> 11:00:00+05:30, '6:00 बजे तक' -> 18:00:00+05:30 (if afternoon/evening or after current hour), '3 बजे' / 'शाम के 3 बजे' -> 15:00:00+05:30, 'सुबह' without number -> 09:00:00+05:30, 'शाम' without number -> 18:00:00+05:30, 'रात' without number -> 21:00:00+05:30."
+        "Extract EVERY distinct actionable task, payment, call, visit, meeting, or reminder from Indian ambient speech "
+        "(Devanagari Hindi, Hinglish, English, regional languages). Ignore casual chatter.\n\n"
+        "RULES:\n"
+        "1. Multi-item extraction: If a speech contains 2, 3, or 4 separate commitments/events, emit ALL of them as separate objects in `items[]`.\n"
+        "2. Dangling fragment guard: If the VERY END of `Transcript` is an incomplete half-sentence with a time but NO action/object "
+        "(e.g. 'आज तो मुझे 6:00 बजे तक शाम के।'), SKIP it — do NOT invent vague titles like 'Send something by 6 PM'. The next chunk will complete it.\n"
+        "3. Cross-chunk stitching & `is_update`: If `Previous chunk context` ends with a time phrase (like 'आज तो मुझे 6:00 बजे तक शाम के।') "
+        "and `Transcript` starts with the action/recipient (like 'रोहन को अपना rent भी भेजना है।'), "
+        "combine the time from `Previous chunk context` with the action in `Transcript` so `due_iso` is `2026-12-25T18:00:00+05:30`. "
+        "If an incomplete matching item is already in `Open commitments`, set `matched_existing_id` to its ID and `is_update: true`.\n"
+        "4. Tight `quote`: Set `quote` to ONLY the commitment sentence/clause (no surrounding small talk) so Prism scores it accurately.\n"
+        "5. Polite filler: If a phrase only sounds like a vague promise (e.g. 'haan yaar pakka kabhi milte hain'), emit it with `conversation_type: 'filler'`.\n"
+        "6. Pure chatter: Return `{\"conversation_type\": \"chatter\", \"items\": []}` ONLY if zero sentences have any task, payment, call, visit, reminder, or promise-like filler.\n"
+        "7. IST times (+05:30): aaj/आज=same day, kal/कल=+1 day, parso/परसों=+2 days. Use exact spoken clock times "
+        "('11 बजे सुबह'->11:00, '6:00 बजे शाम'->18:00, '3 बजे'->15:00).\n\n"
+        "Return STRICT JSON ONLY with keys `conversation_type` ('commitment'|'filler'|'chatter') and `items` (array of objects with keys: "
+        "`title`, `quote`, `direction` ('outbound'|'inbound'), `counterparty`, `due_iso` (ISO+05:30 or null), "
+        "`matched_existing_id` (id or null), `is_update` (bool), `is_reschedule` (bool), `collision_with_id` (id or null))."
     )
 
-    prev_block = f'Previous chunk context (last 45s): "{recent_context}"\n' if recent_context else ""
+    try:
+        _now_dt = datetime.fromisoformat(now_ist_iso)
+    except Exception:
+        _now_dt = datetime.now()
+    today_str = _now_dt.strftime("%Y-%m-%d")
+    tmrw_str = (_now_dt + timedelta(days=1)).strftime("%Y-%m-%d")
+    parso_str = (_now_dt + timedelta(days=2)).strftime("%Y-%m-%d")
+
+    prev_block = f'Previous chunk context (last 60s): "{recent_context}"\n' if recent_context else ""
     user_prompt = (
         f"Current IST time: {now_ist_iso}\n"
+        f"Date lookup: aaj/आज/today = {today_str} | kal/कल/tomorrow = {tmrw_str} | parso/परसों = {parso_str}\n"
         f"{prev_block}"
         f"Open commitments: {json.dumps(open_summary, ensure_ascii=False)}\n"
         f'Transcript: "{transcript}"\n\n'
-        "Scan every sentence and extract ALL tasks, payments, calls, visits, reminders, reschedules, or promise-like fillers "
-        'into JSON {"conversation_type": "commitment"|"filler"|"chatter", "items": [...]}.'
+        'Return STRICT JSON: {"conversation_type": "commitment"|"filler"|"chatter", "items": [...]}.'
     )
 
     try:
@@ -100,10 +100,8 @@ def extract_commitments(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            temperature=0.0,
+            temperature=0.1,
             max_tokens=1500,
-            reasoning_effort="medium",
-            response_format={"type": "json_object"},
         )
         content = resp.choices[0].message.content or "{}"
         parsed = _parse_json_safely(content)
@@ -161,10 +159,8 @@ def force_extract_commitments(
                 },
                 {"role": "user", "content": prompt},
             ],
-            temperature=0.0,
+            temperature=0.1,
             max_tokens=1200,
-            reasoning_effort="medium",
-            response_format={"type": "json_object"},
         )
         parsed = _parse_json_safely(resp.choices[0].message.content or "{}")
         items = parsed.get("items") if isinstance(parsed.get("items"), list) else []
@@ -219,8 +215,6 @@ def generate_debrief_script(
             ],
             temperature=0.3,
             max_tokens=900,
-            reasoning_effort="low",
-            response_format={"type": "json_object"},
         )
         parsed = _parse_json_safely(resp.choices[0].message.content or "{}")
         latency = int((time.perf_counter() - t0) * 1000)

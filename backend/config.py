@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     pakka_max_audio_seconds: float = Field(default=30.0, alias="PAKKA_MAX_AUDIO_SECONDS")
     pakka_min_audio_seconds: float = Field(default=1.2, alias="PAKKA_MIN_AUDIO_SECONDS")
 
-    sarvam_llm_model: str = Field(default="sarvam-105b", alias="SARVAM_LLM_MODEL")
+    sarvam_llm_model: str = Field(default="sarvam-105b-conversations", alias="SARVAM_LLM_MODEL")
     sarvam_prism_model: str = Field(default="sarvam-prism", alias="SARVAM_PRISM_MODEL")
     sarvam_dictate_model: str = Field(default="dictate-v1", alias="SARVAM_DICTATE_MODEL")
     sarvam_saaras_model: str = Field(default="saaras:v4", alias="SARVAM_SAARAS_MODEL")

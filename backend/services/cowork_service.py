@@ -195,8 +195,7 @@ def generate_first_mile_pack(
                     {"role": "user", "content": prompt},
                 ],
                 temperature=0.35,
-                max_tokens=900,
-                reasoning_effort="low",
+                max_tokens=500,
             )
             draft_text = (resp.choices[0].message.content or "").strip()
             if not draft_text:

@@ -116,7 +116,6 @@ def respond_circuit_breaker(
             ],
             temperature=0.4,
             max_tokens=220,
-            reasoning_effort="low",
         )
         reply = (resp.choices[0].message.content or "").strip()
         latency = int((time.perf_counter() - t0) * 1000)

@@ -22,7 +22,9 @@ import { encodeWavFromChunks } from './utils/audio'
 const RMS_THRESHOLD = 0.018
 const SPEECH_TRIGGER_MS = 300
 const SILENCE_FLUSH_MS = 2000
-const MAX_SPEECH_MS = 25000
+const SOFT_MAX_SPEECH_MS = 20000
+const SHORT_PAUSE_MS = 450
+const MAX_SPEECH_MS = 29000
 const PRE_BUFFER_SECONDS = 1.5
 
 export default function App() {
@@ -285,7 +287,12 @@ export default function App() {
           const speechElapsed = speechStartRef.current ? now - speechStartRef.current : 0
           drawWaveform(rms, 'SPEECH_ACTIVE')
 
-          if (silenceElapsed >= SILENCE_FLUSH_MS || speechElapsed >= MAX_SPEECH_MS) {
+          const shouldFlush =
+            silenceElapsed >= SILENCE_FLUSH_MS ||
+            (speechElapsed >= SOFT_MAX_SPEECH_MS && silenceElapsed >= SHORT_PAUSE_MS) ||
+            speechElapsed >= MAX_SPEECH_MS
+
+          if (shouldFlush) {
             const chunks = activeChunksRef.current
             activeChunksRef.current = []
             speechStartRef.current = null
