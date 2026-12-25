@@ -53,10 +53,10 @@ Uses your system Python environment (no venv required):
 
 ```bash
 pip install -r requirements.txt
-uvicorn backend.main:app --reload --port 8000
+uvicorn backend.main:app --reload --port 8765
 ```
 
-API docs will be available at `http://localhost:8000/docs`.
+API docs will be available at `http://localhost:8765/docs`.
 
 ### 3. Run Frontend (Vite + React)
 
@@ -74,7 +74,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`.
+Open `http://localhost:5199`.
 
 ---
 

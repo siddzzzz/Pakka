@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     pakka_default_language: str = Field(default="hi-IN", alias="PAKKA_DEFAULT_LANGUAGE")
     pakka_database_path: str = Field(default="./backend/pakka.db", alias="PAKKA_DATABASE_PATH")
     pakka_cors_origins: str = Field(
-        default="http://localhost:5173,http://127.0.0.1:5173",
+        default="http://localhost:5199,http://127.0.0.1:5199",
         alias="PAKKA_CORS_ORIGINS",
     )
 
