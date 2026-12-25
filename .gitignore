@@ -25,6 +25,7 @@ frontend/dist/
 node_modules/
 dist/
 .vite/
+*.tsbuildinfo
 
 # Media / temporary files (Pakka never persists user audio)
 *.wav

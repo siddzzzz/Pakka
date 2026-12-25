@@ -49,18 +49,10 @@ cp .env.example .env
 
 ### 2. Run Backend (FastAPI)
 
-**Windows (PowerShell):**
-```powershell
-python -m venv backend\.venv
-backend\.venv\Scripts\pip.exe install -r backend\requirements.txt
-backend\.venv\Scripts\uvicorn.exe backend.main:app --reload --port 8000
-```
+Uses your system Python environment (no venv required):
 
-**macOS / Linux:**
 ```bash
-python3 -m venv backend/.venv
-source backend/.venv/bin/activate
-pip install -r backend/requirements.txt
+pip install -r requirements.txt
 uvicorn backend.main:app --reload --port 8000
 ```
 
