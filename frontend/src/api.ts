@@ -102,10 +102,13 @@ export const api = {
       body: JSON.stringify({ user_message, language_code, mark_unlocked }),
     }),
 
-  registerVoiceClone: (file: File, name = 'Future-You') => {
+  voiceCloneStatus: () => req<{ configured: boolean; voice_id: string | null }>('/api/voice-clone/status'),
+
+  registerVoiceClone: (file: Blob, name = 'Pakka Future-You', language_code = 'hi-IN') => {
     const fd = new FormData()
-    fd.append('file', file)
+    fd.append('file', file, 'voice_sample.wav')
     fd.append('name', name)
+    fd.append('language_code', language_code)
     return req<{ voice_id: string; name: string; status: string }>('/api/voice-clone/register', {
       method: 'POST',
       body: fd,

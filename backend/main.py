@@ -32,7 +32,7 @@ from backend.schemas import (
     TranslateRequest,
     VerifyRequest,
 )
-from backend.services.clone_service import register_cloned_voice, synthesize_cloned_nudge
+from backend.services.clone_service import get_active_voice_id, register_cloned_voice, synthesize_cloned_nudge
 from backend.services.cowork_service import generate_first_mile_pack
 from backend.services.demo_service import DEMO_SCENARIOS
 from backend.services.doc_service import parse_document_bytes
@@ -387,6 +387,12 @@ def circuit_breaker_respond(
         db.commit()
         db.refresh(c)
     return {**res, "commitment": serialize_commitment(c), "unlocked": payload.mark_unlocked}
+
+
+@app.get("/api/voice-clone/status")
+def voice_clone_status():
+    vid = get_active_voice_id()
+    return {"configured": bool(vid), "voice_id": vid}
 
 
 @app.post("/api/voice-clone/register")

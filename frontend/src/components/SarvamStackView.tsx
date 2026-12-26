@@ -1,8 +1,8 @@
-import { ChevronDown, Loader2, Play, RefreshCw, Volume2 } from 'lucide-react'
-import { useState } from 'react'
+import { CheckCircle2, ChevronDown, Loader2, Mic, Play, RefreshCw, Square, Volume2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { DebriefResponse, LanguageInfo, TelemetrySummary } from '../types'
-import { playBase64Audio } from '../utils/audio'
+import { encodeWavFromChunks, playBase64Audio } from '../utils/audio'
 
 interface Props {
   telemetry: TelemetrySummary | null
@@ -18,6 +18,113 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
   const [debrief, setDebrief] = useState<DebriefResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showTech, setShowTech] = useState(true)
+
+  // Content Studio 10s voice-clone recorder state
+  const [voiceReady, setVoiceReady] = useState(false)
+  const [voiceId, setVoiceId] = useState<string | null>(null)
+  const [recording, setRecording] = useState(false)
+  const [recordSecs, setRecordSecs] = useState(0)
+  const [cloning, setCloning] = useState(false)
+  const [cloneMsg, setCloneMsg] = useState<string | null>(null)
+  const [cloneErr, setCloneErr] = useState<string | null>(null)
+
+  const streamRef = useRef<MediaStream | null>(null)
+  const ctxRef = useRef<AudioContext | null>(null)
+  const procRef = useRef<ScriptProcessorNode | null>(null)
+  const chunksRef = useRef<Float32Array[]>([])
+  const timerRef = useRef<number | null>(null)
+  const startTimeRef = useRef<number>(0)
+
+  useEffect(() => {
+    api
+      .voiceCloneStatus()
+      .then((res) => {
+        setVoiceReady(res.configured)
+        setVoiceId(res.voice_id)
+        if (res.configured) setUseClone(true)
+      })
+      .catch(() => {})
+  }, [])
+
+  const stopRecording = async (shouldUpload: boolean) => {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current)
+      timerRef.current = null
+    }
+    const sampleRate = ctxRef.current?.sampleRate || 16000
+    procRef.current?.disconnect()
+    procRef.current = null
+    ctxRef.current?.close().catch(() => {})
+    ctxRef.current = null
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    streamRef.current = null
+    setRecording(false)
+
+    const chunks = chunksRef.current
+    chunksRef.current = []
+    if (!shouldUpload || chunks.length === 0) return
+
+    setCloning(true)
+    setCloneErr(null)
+    setCloneMsg(null)
+    try {
+      const wavBlob = encodeWavFromChunks(chunks, sampleRate, 16000)
+      const res = await api.registerVoiceClone(wavBlob, 'Pakka Future-You', lang)
+      setVoiceReady(true)
+      setVoiceId(res.voice_id)
+      setUseClone(true)
+      setCloneMsg('Your voice is ready! Future nudges & debriefs can speak in your own voice.')
+      onRefresh()
+    } catch (err) {
+      setCloneErr(err instanceof Error ? err.message : 'Could not clone voice')
+    } finally {
+      setCloning(false)
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      stopRecording(false)
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function startRecording() {
+    setCloneErr(null)
+    setCloneMsg(null)
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      streamRef.current = stream
+      const ctx = new AudioContext()
+      ctxRef.current = ctx
+      const src = ctx.createMediaStreamSource(stream)
+      const proc = ctx.createScriptProcessor(4096, 1, 1)
+      procRef.current = proc
+      chunksRef.current = []
+
+      proc.onaudioprocess = (ev) => {
+        const input = ev.inputBuffer.getChannelData(0)
+        const copy = new Float32Array(input.length)
+        copy.set(input)
+        chunksRef.current.push(copy)
+      }
+
+      src.connect(proc)
+      proc.connect(ctx.destination)
+      setRecording(true)
+      setRecordSecs(0)
+      startTimeRef.current = Date.now()
+
+      timerRef.current = window.setInterval(() => {
+        const elapsed = Math.floor((Date.now() - startTimeRef.current) / 1000)
+        setRecordSecs(elapsed)
+        if (elapsed >= 10) {
+          stopRecording(true)
+        }
+      }, 250)
+    } catch (err) {
+      setCloneErr(err instanceof Error ? err.message : 'Microphone access denied')
+    }
+  }
 
   async function handleGenerateDebrief() {
     setLoading(true)
@@ -82,9 +189,7 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
           </button>
         </div>
 
-        {error && (
-          <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</div>
-        )}
+        {error && <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</div>}
 
         {debrief && (
           <div className="mt-4 space-y-3 border-t border-[#F0EDE8] pt-4">
@@ -93,7 +198,11 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
                 { label: 'Locked', value: debrief.stats.locked, cls: 'text-emerald-600' },
                 { label: 'Owed to you', value: debrief.stats.inbound, cls: 'text-[#18181B]' },
                 { label: 'Filtered', value: debrief.stats.fillers_blocked, cls: 'text-[#71717A]' },
-                { label: 'Conflicts', value: debrief.stats.collisions, cls: debrief.stats.collisions > 0 ? 'text-rose-600' : 'text-[#71717A]' },
+                {
+                  label: 'Conflicts',
+                  value: debrief.stats.collisions,
+                  cls: debrief.stats.collisions > 0 ? 'text-rose-600' : 'text-[#71717A]',
+                },
               ].map((s) => (
                 <div key={s.label} className="rounded-2xl bg-[#FAF9F6] p-3 text-center">
                   <div className={`text-2xl font-bold tabular-nums ${s.cls}`}>{s.value}</div>
@@ -117,7 +226,58 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
         )}
       </section>
 
-      {/* Card 2: Under the Hood (Sarvam AI Stack) */}
+      {/* Card 2: Future-You Voice Clone (Content Studio) */}
+      <section className="animate-slide-up rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold tracking-tight text-[#18181B]">Future-You Voice Clone</h2>
+              {voiceReady && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  <CheckCircle2 className="h-3 w-3" /> Voice ready
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-xs text-[#71717A]">
+              Record a 10-second sample via Sarvam Content Studio so reminders can call you out in your own voice.
+              Sample stays strictly in RAM and is wiped right after cloning.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2.5">
+          {!recording ? (
+            <button
+              onClick={startRecording}
+              disabled={cloning}
+              className="inline-flex items-center gap-2 rounded-full bg-[#18181B] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-zinc-800 active:scale-95 disabled:opacity-50"
+            >
+              {cloning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
+              {cloning ? 'Cloning voice…' : voiceReady ? 'Re-record 10s Sample' : 'Record 10s Sample'}
+            </button>
+          ) : (
+            <button
+              onClick={() => stopRecording(recordSecs >= 5)}
+              className="inline-flex items-center gap-2 rounded-full bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-rose-700 active:scale-95"
+            >
+              <Square className="h-3 w-3 fill-current" />
+              <span className="tabular-nums">
+                {recordSecs < 10 ? `00:${String(10 - recordSecs).padStart(2, '0')} left` : 'Finishing…'}
+              </span>
+              {recordSecs >= 5 && <span className="opacity-80">· Stop</span>}
+            </button>
+          )}
+
+          {voiceId && (
+            <span className="font-mono text-[10px] text-[#A1A1AA]">ID: {voiceId.slice(0, 18)}…</span>
+          )}
+        </div>
+
+        {cloneMsg && <div className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{cloneMsg}</div>}
+        {cloneErr && <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{cloneErr}</div>}
+      </section>
+
+      {/* Card 3: Under the Hood (Sarvam AI Stack) */}
       <section className="overflow-hidden rounded-3xl border border-[#EAE7E1] bg-white shadow-soft">
         <div className="flex items-center justify-between gap-3 px-5 py-4">
           <button onClick={() => setShowTech((v) => !v)} className="flex flex-1 items-center justify-between text-left">
