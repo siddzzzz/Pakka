@@ -93,12 +93,24 @@ export default function App() {
     window.setTimeout(() => setToast((prev) => (prev?.text === text ? null : prev)), 4000)
   }, [])
 
-  const refreshAll = useCallback(async () => {
+  const activeTabRef = useRef<WorkspaceTab>('live')
+  useEffect(() => {
+    activeTabRef.current = activeTab
+  }, [activeTab])
+
+  const refreshAll = useCallback(async (includeTelemetry = false) => {
     try {
-      const [led, tel, nt] = await Promise.all([api.ledger(), api.telemetry(), api.notes()])
-      setLedger(led)
-      setTelemetry(tel)
-      setNotes(nt.notes || [])
+      const wantTel = includeTelemetry || activeTabRef.current === 'stack'
+      if (wantTel) {
+        const [led, tel, nt] = await Promise.all([api.ledger(), api.telemetry(), api.notes()])
+        setLedger(led)
+        setTelemetry(tel)
+        setNotes(nt.notes || [])
+      } else {
+        const [led, nt] = await Promise.all([api.ledger(), api.notes()])
+        setLedger(led)
+        setNotes(nt.notes || [])
+      }
     } catch {
       // backend may still be starting
     }
@@ -112,25 +124,32 @@ export default function App() {
         if (res.default) setSelectedLang(res.default)
       })
       .catch(() => {})
-    refreshAll()
+    refreshAll(true)
   }, [refreshAll])
 
-  // WebSocket live event stream
+  // WebSocket live event stream (with exponential backoff & hidden-tab pause for low bandwidth)
   useEffect(() => {
     let closed = false
     let ws: WebSocket | null = null
     let retryTimer: number | null = null
+    let backoffMs = 3000
 
     function connect() {
-      if (closed) return
+      if (closed || document.hidden) return
       const wsBase = API_BASE
         ? API_BASE.replace(/^http/, 'ws')
         : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`
       ws = new WebSocket(`${wsBase}/ws/events`)
-      ws.onopen = () => setWsConnected(true)
+      ws.onopen = () => {
+        setWsConnected(true)
+        backoffMs = 3000
+      }
       ws.onclose = () => {
         setWsConnected(false)
-        if (!closed) retryTimer = window.setTimeout(connect, 3000)
+        if (!closed && !document.hidden) {
+          retryTimer = window.setTimeout(connect, backoffMs)
+          backoffMs = Math.min(20000, backoffMs * 2)
+        }
       }
       ws.onmessage = (ev) => {
         try {
@@ -159,9 +178,18 @@ export default function App() {
       }
     }
 
+    const onVisibility = () => {
+      if (!document.hidden && (!ws || ws.readyState === WebSocket.CLOSED)) {
+        backoffMs = 3000
+        connect()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
     connect()
     return () => {
       closed = true
+      document.removeEventListener('visibilitychange', onVisibility)
       if (retryTimer) window.clearTimeout(retryTimer)
       ws?.close()
     }
@@ -477,7 +505,7 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={(t) => {
           setActiveTab(t)
-          if (t === 'stack') refreshAll()
+          if (t === 'stack') refreshAll(true)
         }}
         scheduledCount={allCalendarItems.length}
         collisionCount={ledger.collision_count}
@@ -576,7 +604,7 @@ export default function App() {
             telemetry={telemetry}
             languages={languages}
             defaultLang={selectedLang}
-            onRefresh={refreshAll}
+            onRefresh={() => refreshAll(true)}
           />
         )}
       </main>

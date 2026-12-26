@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import uuid
 from contextlib import asynccontextmanager
@@ -9,6 +10,7 @@ from typing import Any, Dict, List
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -94,10 +96,30 @@ class ConnectionManager:
 ws_manager = ConnectionManager()
 
 
+MAX_AUDIO_BYTES = 5 * 1024 * 1024   # 5 MB upload cap (keeps 512 MB Render RAM safe)
+MAX_DOC_BYTES = 10 * 1024 * 1024    # 10 MB document cap
+
+
+def _strip_audio_for_ws(event: Dict[str, Any]) -> Dict[str, Any]:
+    """Avoid sending large base64 audio twice (HTTP response already carries it)."""
+    if "audio_base64" not in event:
+        return event
+    return {k: v for k, v in event.items() if k != "audio_base64"}
+
+
+def _compact_ledger_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep /api/ledger lean; full .ics is downloaded on demand via /api/commitments/{id}/ics."""
+    if item.get("ics_payload"):
+        return {**item, "ics_payload": "1"}
+    return item
+
+
 async def reminder_ticker() -> None:
     """Lightweight 30-second background scheduler for T-15m / T-0 reminders & inbound overdue chases."""
     while True:
         await asyncio.sleep(30)
+        if not ws_manager.active:
+            continue
         db = SessionLocal()
         try:
             current = now_ist()
@@ -147,6 +169,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list + ["*"],
@@ -191,7 +214,7 @@ async def ingest_text(payload: IngestTextRequest, db: Session = Depends(get_db))
         audio_purged=True,
     )
     for ev in res["events_emitted"]:
-        await ws_manager.broadcast(ev)
+        await ws_manager.broadcast(_strip_audio_for_ws(ev))
     return res
 
 
@@ -202,9 +225,12 @@ async def ingest_audio(
     language_code: str = Form("hi-IN"),
     db: Session = Depends(get_db),
 ):
-    raw = await file.read()
+    raw = await file.read(MAX_AUDIO_BYTES + 1)
     if not raw:
         raise HTTPException(status_code=400, detail="Empty audio payload")
+    if len(raw) > MAX_AUDIO_BYTES:
+        del raw
+        raise HTTPException(status_code=413, detail="Audio segment exceeds 5 MB limit")
     stt_res = transcribe_ephemeral(
         audio_bytes=raw,
         filename=file.filename or "segment.wav",
@@ -213,6 +239,7 @@ async def ingest_audio(
     )
     # Explicitly drop raw bytes reference immediately after STT
     del raw
+    gc.collect()
     transcript = stt_res["transcript"]
     if not transcript:
         raise HTTPException(status_code=422, detail="No speech recognized in segment")
@@ -226,7 +253,7 @@ async def ingest_audio(
         audio_purged=True,
     )
     for ev in res["events_emitted"]:
-        await ws_manager.broadcast(ev)
+        await ws_manager.broadcast(_strip_audio_for_ws(ev))
     return res
 
 
@@ -236,9 +263,12 @@ async def ingest_document(
     language_code: str = Form("en-IN"),
     db: Session = Depends(get_db),
 ):
-    raw = await file.read()
+    raw = await file.read(MAX_DOC_BYTES + 1)
     if not raw:
         raise HTTPException(status_code=400, detail="Empty document payload")
+    if len(raw) > MAX_DOC_BYTES:
+        del raw
+        raise HTTPException(status_code=413, detail="Document exceeds 10 MB limit")
     try:
         parsed = parse_document_bytes(
             file_bytes=raw,
@@ -249,6 +279,7 @@ async def ingest_document(
         raise HTTPException(status_code=502, detail=f"Document AI failed: {exc}") from exc
     finally:
         del raw
+        gc.collect()
 
     if not parsed["text"]:
         raise HTTPException(status_code=422, detail="No text extracted from document")
@@ -262,7 +293,7 @@ async def ingest_document(
         audio_purged=True,
     )
     for ev in res["events_emitted"]:
-        await ws_manager.broadcast(ev)
+        await ws_manager.broadcast(_strip_audio_for_ws(ev))
     return res
 
 
@@ -298,10 +329,10 @@ def get_ledger(db: Session = Depends(get_db)):
     all_c = db.query(Commitment).order_by(Commitment.created_at.desc()).all()
     all_u = db.query(UtteranceLog).order_by(UtteranceLog.timestamp_ist.desc()).limit(50).all()
 
-    outbound = [serialize_commitment(c) for c in all_c if c.direction == "outbound" and c.status in ("scheduled", "circuit_broken")]
-    inbound = [serialize_commitment(c) for c in all_c if c.direction == "inbound" and c.status in ("scheduled", "circuit_broken")]
-    soft_maybe = [serialize_commitment(c) for c in all_c if c.status == "soft_maybe"]
-    completed = [serialize_commitment(c) for c in all_c if c.status == "completed"][:20]
+    outbound = [_compact_ledger_item(serialize_commitment(c)) for c in all_c if c.direction == "outbound" and c.status in ("scheduled", "circuit_broken")]
+    inbound = [_compact_ledger_item(serialize_commitment(c)) for c in all_c if c.direction == "inbound" and c.status in ("scheduled", "circuit_broken")]
+    soft_maybe = [_compact_ledger_item(serialize_commitment(c)) for c in all_c if c.status == "soft_maybe"]
+    completed = [_compact_ledger_item(serialize_commitment(c)) for c in all_c if c.status == "completed"][:20]
 
     fillers_blocked = sum(1 for u in all_u if u.classification == "filler")
     chatter_ignored = sum(1 for u in all_u if u.classification == "chatter")
@@ -579,7 +610,7 @@ def generate_debrief(payload: DebriefRequest, db: Session = Depends(get_db)):
         date_ist=now_ist_iso()[:10],
         summary_markdown=synth["summary_markdown"],
         stats_json=json.dumps(stats),
-        audio_base64=audio_res.get("audio_base64"),
+        audio_base64=None,  # Keep SQLite lean; audio streams directly in the response
         language_code=payload.language_code,
         created_at=now_ist_iso(),
     )

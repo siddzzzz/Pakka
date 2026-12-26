@@ -182,7 +182,7 @@ def synthesize_cloned_nudge(text: str, language_code: str = "hi-IN") -> Dict[str
     """Generate a Future-You self-cloned audio nudge via Content Studio Voice Cloning API."""
     voice_id = get_active_voice_id()
     if not voice_id:
-        return {"audio_base64": None, "format": "wav", "engine": "content_studio_unconfigured"}
+        return {"audio_base64": None, "format": "mp3", "engine": "content_studio_unconfigured"}
 
     t0 = time.perf_counter()
     try:
@@ -191,7 +191,7 @@ def synthesize_cloned_nudge(text: str, language_code: str = "hi-IN") -> Dict[str
             text=text[:600],
             voice_id=voice_id,
             language_code=language_code,
-            output_audio_codec="wav",
+            output_audio_codec="mp3",
         )
         audio_b64 = None
         audios = getattr(resp, "audios", None)
@@ -203,11 +203,11 @@ def synthesize_cloned_nudge(text: str, language_code: str = "hi-IN") -> Dict[str
         log_telemetry("content_studio", "instant-voice-clone", "clone_nudge", latency, "ok" if audio_b64 else "error", voice_id)
         return {
             "audio_base64": audio_b64,
-            "format": "wav",
+            "format": "mp3",
             "engine": "content_studio_clone",
             "voice_id": voice_id,
         }
     except Exception as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("content_studio", "instant-voice-clone", "clone_nudge", latency, "fallback", str(exc))
-        return {"audio_base64": None, "format": "wav", "engine": "content_studio_error", "error": str(exc)}
+        return {"audio_base64": None, "format": "mp3", "engine": "content_studio_error", "error": str(exc)}

@@ -12,10 +12,10 @@ def synthesize_speech(
     language_code: str = "hi-IN",
     speaker: str | None = None,
 ) -> Dict[str, Any]:
-    """Generate crisp WAV speech via Sarvam Bulbul TTS across 10 Indian languages + en-IN."""
+    """Generate compact MP3 speech via Sarvam Bulbul TTS (~85% smaller than WAV) across 10 Indian languages + en-IN."""
     clean = (text or "").strip()[:1400]
     if not clean:
-        return {"audio_base64": None, "format": "wav", "engine": "bulbul"}
+        return {"audio_base64": None, "format": "mp3", "engine": "bulbul"}
 
     lang = language_code if language_code in LANGUAGE_MAP else "hi-IN"
     chosen_speaker = speaker or LANGUAGE_MAP[lang].get("speaker") or settings.sarvam_bulbul_speaker
@@ -28,7 +28,7 @@ def synthesize_speech(
             language_code=lang,
             speaker=chosen_speaker,
             model=settings.sarvam_bulbul_model,
-            output_audio_codec="wav",
+            output_audio_codec="mp3",
             pace=1.02,
             enable_preprocessing=True,
         )
@@ -38,7 +38,7 @@ def synthesize_speech(
         log_telemetry("bulbul", settings.sarvam_bulbul_model, f"tts->{lang}", latency, "ok" if audio_b64 else "error", f"{len(clean)} chars")
         return {
             "audio_base64": audio_b64,
-            "format": "wav",
+            "format": "mp3",
             "engine": settings.sarvam_bulbul_model,
             "speaker": chosen_speaker,
             "language_code": lang,
@@ -48,7 +48,7 @@ def synthesize_speech(
         log_telemetry("bulbul", settings.sarvam_bulbul_model, f"tts->{lang}", latency, "error", str(exc))
         return {
             "audio_base64": None,
-            "format": "wav",
+            "format": "mp3",
             "engine": "bulbul-error",
             "error": str(exc),
         }

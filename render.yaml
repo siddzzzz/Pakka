@@ -3,8 +3,8 @@ services:
     name: pakka-api
     runtime: python
     plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1 --limit-concurrency 16 --timeout-keep-alive 5
     healthCheckPath: /api/health
     envVars:
       - key: SARVAM_API_KEY
@@ -17,6 +17,10 @@ services:
         value: https://pakka.vercel.app
       - key: SARVAM_LLM_MODEL
         value: sarvam-105b-conversations
+      - key: MALLOC_ARENA_MAX
+        value: "2"
+      - key: PYTHONOPTIMIZE
+        value: "1"
       - key: GMAIL_IMAP_USER
         sync: false
       - key: GMAIL_IMAP_APP_PASSWORD
