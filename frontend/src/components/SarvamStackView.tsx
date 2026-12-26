@@ -64,6 +64,7 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
   const [sessionId, setSessionId] = useState(() => getSessionId())
   const [sessionBusy, setSessionBusy] = useState(false)
   const [sessionMsg, setSessionMsg] = useState<string | null>(null)
+  const [usage, setUsage] = useState<{ daily_used: number; daily_limit: number; per_min_limit: number } | null>(null)
 
   const streamRef = useRef<MediaStream | null>(null)
   const ctxRef = useRef<AudioContext | null>(null)
@@ -84,6 +85,10 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
     api
       .emailStatus()
       .then((res) => setEmailStatus(res))
+      .catch(() => {})
+    api
+      .usage()
+      .then((res) => setUsage(res))
       .catch(() => {})
   }, [])
 
@@ -680,6 +685,11 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
             </div>
             <p className="mt-1.5 text-xs text-[#71717A]">
               Your tasks, calendar, and notes stay isolated to this browser (<code className="rounded bg-[#FAF9F6] px-1">{sessionId.slice(0, 12)}…</code>).
+              {usage && (
+                <span className="ml-1.5 text-[#52525B]">
+                  · Credit guard: <b className="tabular-nums">{usage.daily_used}/{usage.daily_limit}</b> today ({usage.per_min_limit}/min max)
+                </span>
+              )}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

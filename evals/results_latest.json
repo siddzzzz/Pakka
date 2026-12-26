@@ -1,0 +1,282 @@
+{
+  "summary": {
+    "total_cases": 18,
+    "prism_accuracy_pct": 94.4,
+    "prism_correct": 17,
+    "filler_false_positives": 0,
+    "filler_total": 8,
+    "prism_avg_latency_ms": 181
+  },
+  "rows": [
+    {
+      "id": "hard_01",
+      "expected": "hard",
+      "text": "Aaj shaam 6 baje tak Rohan ko investor pitch deck bhej dunga.",
+      "note": "Outbound deadline with IST clock time",
+      "prism": {
+        "classification": "hard",
+        "scores": {
+          "hard": 0.9604,
+          "soft": 0.0199,
+          "filler": 0.0197
+        },
+        "latency_ms": 1358
+      }
+    },
+    {
+      "id": "hard_02",
+      "expected": "hard",
+      "text": "Kal subah 10 baje electricity bill Rs 2450 pay karna hai.",
+      "note": "Protected bill with INR amount",
+      "prism": {
+        "classification": "hard",
+        "scores": {
+          "hard": 0.9282,
+          "soft": 0.0449,
+          "filler": 0.0268
+        },
+        "latency_ms": 82
+      }
+    },
+    {
+      "id": "hard_03",
+      "expected": "hard",
+      "text": "Priya promised she will send the revised hostel rent receipt by Friday 5 PM.",
+      "note": "Inbound promise",
+      "prism": {
+        "classification": "hard",
+        "scores": {
+          "hard": 0.966,
+          "soft": 0.017,
+          "filler": 0.017
+        },
+        "latency_ms": 86
+      }
+    },
+    {
+      "id": "hard_04",
+      "expected": "hard",
+      "text": "Monday ko 11 AM dentist appointment confirm hai, miss nahi karna.",
+      "note": "Protected medical appointment",
+      "prism": {
+        "classification": "hard",
+        "scores": {
+          "hard": 0.9382,
+          "soft": 0.0295,
+          "filler": 0.0323
+        },
+        "latency_ms": 84
+      }
+    },
+    {
+      "id": "hard_05",
+      "expected": "hard",
+      "text": "Aaj match mast tha yaar, waise suno kal subah 10 baje tak fee submit karni hai, dinner mein kya khayein?",
+      "note": "Commitment buried mid-chatter",
+      "prism": {
+        "classification": "hard",
+        "scores": {
+          "hard": 0.8811,
+          "soft": 0.0475,
+          "filler": 0.0714
+        },
+        "latency_ms": 81
+      }
+    },
+    {
+      "id": "hard_06",
+      "expected": "hard",
+      "text": "Kal 4 baje physics tuition hai, bilkul miss nahi karni.",
+      "note": "Protected tuition",
+      "prism": {
+        "classification": "hard",
+        "scores": {
+          "hard": 0.8752,
+          "soft": 0.0599,
+          "filler": 0.0649
+        },
+        "latency_ms": 80
+      }
+    },
+    {
+      "id": "filler_01",
+      "expected": "filler",
+      "text": "Haan yaar pakka, kabhi milte hain jaldi.",
+      "note": "Classic Indian polite filler with word 'pakka'",
+      "prism": {
+        "classification": "filler",
+        "scores": {
+          "hard": 0.0129,
+          "soft": 0.0578,
+          "filler": 0.9292
+        },
+        "latency_ms": 84
+      }
+    },
+    {
+      "id": "filler_02",
+      "expected": "filler",
+      "text": "Done boss, dekhte hain kya hota hai.",
+      "note": "Workplace brush-off",
+      "prism": {
+        "classification": "filler",
+        "scores": {
+          "hard": 0.0217,
+          "soft": 0.3077,
+          "filler": 0.6707
+        },
+        "latency_ms": 334
+      }
+    },
+    {
+      "id": "filler_03",
+      "expected": "filler",
+      "text": "Let's definitely catch up sometime soon yaar.",
+      "note": "English-Hinglish social pleasantry",
+      "prism": {
+        "classification": "filler",
+        "scores": {
+          "hard": 0.0162,
+          "soft": 0.0811,
+          "filler": 0.9027
+        },
+        "latency_ms": 76
+      }
+    },
+    {
+      "id": "filler_04",
+      "expected": "filler",
+      "text": "Chill scene hai, kar lenge kisi din.",
+      "note": "Vague deferral filler",
+      "prism": {
+        "classification": "filler",
+        "scores": {
+          "hard": 0.0112,
+          "soft": 0.1331,
+          "filler": 0.8557
+        },
+        "latency_ms": 86
+      }
+    },
+    {
+      "id": "filler_05",
+      "expected": "filler",
+      "text": "Haan bhai bilkul, contact mein rehna.",
+      "note": "Warm goodbye filler",
+      "prism": {
+        "classification": "filler",
+        "scores": {
+          "hard": 0.0251,
+          "soft": 0.055,
+          "filler": 0.9199
+        },
+        "latency_ms": 78
+      }
+    },
+    {
+      "id": "filler_06",
+      "expected": "filler",
+      "text": "Accha theek hai, dekhenge baad mein.",
+      "note": "Soft deflection",
+      "prism": {
+        "classification": "filler",
+        "scores": {
+          "hard": 0.0112,
+          "soft": 0.3802,
+          "filler": 0.6086
+        },
+        "latency_ms": 87
+      }
+    },
+    {
+      "id": "soft_01",
+      "expected": "soft",
+      "text": "Shayad weekend pe resume update karne ka try karunga.",
+      "note": "Conditional weekend intent",
+      "prism": {
+        "classification": "soft",
+        "scores": {
+          "hard": 0.0123,
+          "soft": 0.9349,
+          "filler": 0.0528
+        },
+        "latency_ms": 367
+      }
+    },
+    {
+      "id": "soft_02",
+      "expected": "soft",
+      "text": "Dekhte hain agar time mila toh gym jaane ka soch raha hoon.",
+      "note": "Tentative self-goal",
+      "prism": {
+        "classification": "soft",
+        "scores": {
+          "hard": 0.0121,
+          "soft": 0.9333,
+          "filler": 0.0546
+        },
+        "latency_ms": 73
+      }
+    },
+    {
+      "id": "soft_03",
+      "expected": "soft",
+      "text": "Maybe I will check out that course next week.",
+      "note": "Low-certainty English intent",
+      "prism": {
+        "classification": "soft",
+        "scores": {
+          "hard": 0.0151,
+          "soft": 0.8838,
+          "filler": 0.1012
+        },
+        "latency_ms": 73
+      }
+    },
+    {
+      "id": "soft_04",
+      "expected": "soft",
+      "text": "Agar mood hua toh kal shaam notes organize kar lunga.",
+      "note": "Mood-gated task",
+      "prism": {
+        "classification": "soft",
+        "scores": {
+          "hard": 0.0224,
+          "soft": 0.8209,
+          "filler": 0.1567
+        },
+        "latency_ms": 73
+      }
+    },
+    {
+      "id": "chatter_01",
+      "expected": "chatter",
+      "text": "Yaar aaj Bangalore mein traffic bahut zyada tha.",
+      "note": "Pure small talk",
+      "prism": {
+        "classification": "filler",
+        "scores": {
+          "hard": 0.0202,
+          "soft": 0.039,
+          "filler": 0.9407
+        },
+        "latency_ms": 69
+      }
+    },
+    {
+      "id": "chatter_02",
+      "expected": "chatter",
+      "text": "Dinner mein paneer butter masala order karein kya?",
+      "note": "Casual meal chatter",
+      "prism": {
+        "classification": "soft",
+        "scores": {
+          "hard": 0.0283,
+          "soft": 0.6752,
+          "filler": 0.2965
+        },
+        "latency_ms": 82
+      }
+    }
+  ]
+}

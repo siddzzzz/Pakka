@@ -72,6 +72,16 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => req<{ status: string; active_products: number; total_products: number }>('/api/health'),
+  usage: () =>
+    req<{
+      guard_enabled: boolean
+      date_ist: string
+      daily_used: number
+      daily_limit: number
+      daily_remaining: number
+      per_min_used: number
+      per_min_limit: number
+    }>('/api/usage'),
   sessionInfo: () =>
     req<{ session_id: string; commitments: number; utterances: number; notes: number; active_ws_sessions: number }>(
       '/api/session/info',
@@ -126,7 +136,13 @@ export const api = {
     ),
 
   translateDraft: (id: string, target_language_code: string) =>
-    req<{ commitment: Commitment; translated_text: string; target_language_code: string }>(
+    req<{
+      commitment: Commitment
+      translated_text: string
+      target_language_code: string
+      integrity_ok?: boolean
+      warnings?: string[]
+    }>(
       `/api/commitments/${id}/translate`,
       {
         method: 'POST',
@@ -134,6 +150,11 @@ export const api = {
         body: JSON.stringify({ target_language_code }),
       },
     ),
+
+  rescueUtterance: (id: string) =>
+    req<{ rescued: boolean; commitment: Commitment }>(`/api/utterances/${id}/rescue`, {
+      method: 'POST',
+    }),
 
   startCircuitBreaker: (id: string, language_code = 'hi-IN') =>
     req<{
@@ -213,6 +234,13 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ language_code, use_cloned_voice }),
+    }),
+
+  runInstantDemo: (reset_first = true) =>
+    req<{ mode: string; api_calls_used: number; commitments: Commitment[] }>('/api/demo/instant', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ live: false, reset_first }),
     }),
 
   runDemoReplay: (live = true, reset_first = false) =>

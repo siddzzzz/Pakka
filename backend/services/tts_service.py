@@ -1,10 +1,34 @@
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Dict
 
 from backend.config import LANGUAGE_MAP, get_sarvam_client, settings
 from backend.services.telemetry import log_telemetry
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s*", re.MULTILINE)
+_MD_EMPHASIS_RE = re.compile(r"[*_`~]+")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def sanitize_text_for_tts(text: str) -> str:
+    """
+    Strip Markdown, HTML tags, and raw URLs before calling Bulbul TTS so the voice
+    never reads 'hashtag hashtag', 'less than b greater than', or 'https colon slash slash' aloud.
+    """
+    clean = (text or "").strip()
+    if not clean:
+        return ""
+    clean = _URL_RE.sub("the link", clean)
+    clean = _HTML_TAG_RE.sub(" ", clean)
+    clean = _MD_HEADING_RE.sub("", clean)
+    clean = _MD_EMPHASIS_RE.sub("", clean)
+    clean = clean.replace("₹", "rupees ")
+    clean = _WHITESPACE_RE.sub(" ", clean).strip()
+    return clean[:1400]
 
 
 def synthesize_speech(
@@ -13,7 +37,7 @@ def synthesize_speech(
     speaker: str | None = None,
 ) -> Dict[str, Any]:
     """Generate compact MP3 speech via Sarvam Bulbul TTS (~85% smaller than WAV) across 10 Indian languages + en-IN."""
-    clean = (text or "").strip()[:1400]
+    clean = sanitize_text_for_tts(text)
     if not clean:
         return {"audio_base64": None, "format": "mp3", "engine": "bulbul"}
 

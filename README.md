@@ -20,16 +20,29 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/siddzzzz/Pakka/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/siddzzzz/Pakka/actions/workflows/ci.yml/badge.svg" /></a>
   <img alt="Live on Vercel" src="https://img.shields.io/badge/Live_Demo-pakka--indol.vercel.app-000000?logo=vercel&logoColor=white" />
   <img alt="Sarvam Products" src="https://img.shields.io/badge/Sarvam_AI-11%2F11_products-10B981" />
   <img alt="Indian Languages" src="https://img.shields.io/badge/Indian_Languages-10_%2B_English-18181B" />
-  <img alt="Prism Speedup" src="https://img.shields.io/badge/Sarvam_Prism-9.95x_faster-10B981" />
+  <img alt="Prism Eval" src="https://img.shields.io/badge/Prism_Eval-94.4%25_(0_false_pos)-10B981" />
   <img alt="Audio Privacy" src="https://img.shields.io/badge/Audio_Saved-0_bytes_(RAM_only)-18181B" />
-  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-25_passing-10B981" />
+  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-33_passing-10B981" />
   <img alt="MCP Ready" src="https://img.shields.io/badge/Cowork_MCP-enabled-18181B" />
 </p>
 
 > Pakka removes starting friction without making you passive — it prepares drafts, calendars, research packs, and safe `upi://pay` intents, and **never** auto-sends messages or moves money without your tap.
+
+<p align="center">
+  <a href="docs/pakka-demo.mp4"><img src="docs/pakka-demo.webp" alt="Pakka animated product walkthrough: ambient Hinglish ledger, filler filter with 1-tap rescue, visual 10 AM IST overlap calendar, and Prism vs. Token Factory speed race" width="100%" /></a>
+</p>
+
+## Inside the App
+
+| Today — Ambient Ledger & `No delay` Locks | Visual Overlap Calendar (MS Teams–Style IST Grid) |
+| :---: | :---: |
+| ![Pakka Today tab showing zero-audio-saved ledger, No delay electricity bill, and Saved Notes](docs/today.png) | ![Pakka Calendar tab showing side-by-side 10 AM overlap and Auto-Resolve Overlap button](docs/calendar-overlap.png) |
+| **Activity & Privacy Filter (with 1-Tap `Keep` Rescue)** | **Insights — Debrief, Voice Clone & Speed Race** |
+| ![Pakka Activity and Privacy Filter showing ignored chat and dropped polite filler with Keep button](docs/privacy-filter.png) | ![Pakka Insights tab showing Prism vs Token Factory Speed Race and 11/11 Sarvam stack](docs/insights.png) |
 
 ---
 
@@ -100,7 +113,23 @@ Every core intelligence, voice, translation, agent, and verification loop runs o
 
 ---
 
-## Live Benchmark: Sarvam Prism vs. Token Factory
+## Live Eval & Benchmark Results
+
+### 1. 18-Case Hinglish Sincerity Eval (`evals/run_eval.py`)
+
+Real live run saved in [`evals/results_latest.json`](evals/results_latest.json) (re-score for free anytime with `python evals/run_eval.py --saved`):
+
+| Category | Cases | Correct | False Positives (put on calendar) | Warm Latency |
+| --- | --- | --- | --- | --- |
+| **Hard commitments** (incl. mid-chat & protected) | 6 | **6 / 6** | — | `80–86 ms` |
+| **Indian polite filler** (*"haan yaar pakka milte hain"*) | 6 | **6 / 6** | **0 / 6** | `76–87 ms` |
+| **Soft / conditional maybes** | 4 | **4 / 4** | — | `73 ms` |
+| **Pure casual chatter** | 2 | **1 / 2** | **0 / 2** | `69–82 ms` |
+| **Overall** | **18** | **17 / 18 (`94.4%`)** | **0 / 8 (`0%`)** | **`181 ms` avg** *(1st call cold)* |
+
+*Honest failure:* `"Dinner mein paneer butter masala order karein kya?"` was scored `soft` instead of `chatter` when sent to Prism alone — which is why Pakka runs `Sarvam 105B` chatter detection before Prism AND lets users tap **Keep** or dismiss in 1 click.
+
+### 2. Speed Race: Sarvam Prism vs. Token Factory
 
 Measured live on `"Haan yaar pakka, kabhi milte hain jaldi."` via `POST /api/benchmark/race`:
 
@@ -131,7 +160,13 @@ flowchart LR
   PRISM -.->|Speed Race| TF[Token Factory<br/>Qwen · Gemma · DeepSeek]
 ```
 
-- **Models never guess IST math, overlaps, or payment links.** Free-slot windows, 45-minute collision detection, `No delay` protection, `.ics` timestamps, and `upi://pay` links are computed in deterministic Python ([`assistant_service.py`](backend/services/assistant_service.py), [`pipeline.py`](backend/services/pipeline.py), [`action_agent_service.py`](backend/services/action_agent_service.py), [`mcp_service.py`](backend/services/mcp_service.py)).
+- **Models never guess IST math, overlaps, or payment links.** Free-slot windows, 45-minute collision detection (strictly deterministic — LLM-proposed collision IDs are ignored), `No delay` protection, `.ics` timestamps, and `upi://pay` links are computed in deterministic Python ([`assistant_service.py`](backend/services/assistant_service.py), [`pipeline.py`](backend/services/pipeline.py), [`action_agent_service.py`](backend/services/action_agent_service.py), [`mcp_service.py`](backend/services/mcp_service.py)).
+- **Self-checking outputs & privacy guards:**
+  - **Translation integrity check** ([`translate_service.py`](backend/services/translate_service.py)): Flags a warning if digits, INR amounts, or clock times (including Indic digits) disappear during `Mayura` translation.
+  - **TTS sanitizer** ([`tts_service.py`](backend/services/tts_service.py)): Strips Markdown, HTML tags, and raw URLs before calling `Bulbul` so voices never read *"hashtag"* or *"https colon slash slash"* aloud.
+  - **Self-echo mic protection** ([`App.tsx`](frontend/src/App.tsx)): Enables `echoCancellation`, `noiseSuppression`, and `autoGainControl` and automatically pauses VAD intake while Pakka's own voice is speaking.
+  - **Per-browser session isolation** ([`db.py`](backend/db.py)): Every browser gets its own `localStorage` session ID (`X-Pakka-Session`) across DB queries, notes, collisions, and WebSockets.
+  - **Live credit guard & rate limits** ([`limits.py`](backend/services/limits.py)): Per-IP sliding-window limit (`20/min`) and daily cap (`200/day`) protect the public deployment.
 - **0 bytes of audio ever touch disk.** Client-side RMS VAD keeps silence local; uploaded bytes live in `io.BytesIO` and are explicitly zeroed, truncated, and closed in `finally:`.
 - **Never auto-sends or auto-pays.** Every WhatsApp link, email draft, and `upi://pay` deep link requires explicit human confirmation.
 
@@ -188,16 +223,30 @@ Pakka ships with ready-to-use deployment blueprints for **Render** ([`render.yam
 ## Quality & Verification
 
 ```bash
-python -m unittest tests/test_pakka_core.py -v   # 25 offline unit & API tests (0.1s)
+python -m unittest tests/test_pakka_core.py -v   # 33 offline unit & API tests
+python evals/run_eval.py --saved                 # Re-score committed 18-case eval (0 credits)
 python scripts/verify_live.py                    # Live smoke test across Sarvam APIs
-python scripts/pakka_bench.py                    # 12-case Hinglish Prism vs. Token Factory benchmark
+python scripts/pakka_bench.py                    # 12-case Prism vs. Token Factory benchmark
 python cowork/pakka_agent.py "Pay BESCOM bill Rs 2450 by tomorrow 6 PM IST"
 ```
+
+Every push to `main` runs **GitHub Actions CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): secret-leak scan, Python unit tests, TypeScript typecheck, and production Vite build.
+
+---
+
+## Known Limits & Honest Disclosures
+
+- **Render free tier cold starts & ephemeral SQLite:** The live API sleeps after 15 minutes of inactivity (~30–50s wake-up) and SQLite resets on redeploy (each browser still gets its own isolated session while running).
+- **Audio & evals:** The 18-case `evals/` run uses text inputs rather than noisy real-room microphone recordings; regional language drafts beyond Hindi/English have not yet been audited by native speakers for every idiom.
+- **No silent auto-execution:** Pakka cannot pay UPI bills, send WhatsApp/emails, or read your bank directly — it stages safe links (`upi://pay`, `wa.me`, `mailto:`) for manual approval.
+- **Live voice agent (`Samvaad`):** `WS /ws/voice-agent/{id}` works out of the box using `sarvam-105b-conversations` + `Bulbul v3`; dedicated hosted Samvaad mode requires optional workspace env IDs.
+- **Mic capture uses `ScriptProcessorNode`:** Works cleanly across Chrome/Edge/Android with echo cancellation and self-echo pause, though `AudioWorklet` is the long-term upgrade.
+- **Sample content:** Demo day entries, sample inbox emails, and names (`Rohan`, `Priya`, `BESCOM Account #4419`) are made up.
 
 ---
 
 ## Documentation
 
-[Set up Pakka in Sarvam Cowork (MCP + Managed Agent)](cowork/README.md) · [Set up the Samvaad Voice Agent](voice-agent/README.md)
+[Set up Pakka in Sarvam Cowork (MCP + SKILL + OpenAPI)](cowork/README.md) · [Cowork `SKILL.md`](cowork/SKILL.md) · [OpenAPI 3.1](cowork/openapi.json) · [Set up the Samvaad Voice Agent](voice-agent/README.md)
 
 <p align="center">Built solo by <b>Siddharth Sahay</b> for the Sarvam AI Year-End Hackathon (Dec 25–30, 2026)</p>

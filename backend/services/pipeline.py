@@ -164,6 +164,13 @@ def process_utterance(
         conv_type = "commitment" if extracted else "chatter"
 
     saved_notes: List[Dict[str, Any]] = []
+    best_classification = "none"
+    best_scores = {"hard": 0.05, "soft": 0.15, "filler": 0.80}
+    created_or_updated: List[Commitment] = []
+
+    utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
+    assistant_reply = None
+
     for n in extracted_notes:
         ntitle = str((n or {}).get("title") or "").strip()
         ncontent = str((n or {}).get("content") or "").strip()
@@ -171,7 +178,7 @@ def process_utterance(
             continue
         note_row = Note(
             id=f"note_{uuid.uuid4().hex[:10]}",
-            utterance_id=utterance_id if 'utterance_id' in locals() else None,
+            utterance_id=utterance_id,
             title=ntitle or ncontent[:60],
             content=ncontent or ntitle,
             category=str((n or {}).get("category") or "general"),
@@ -189,13 +196,6 @@ def process_utterance(
                 "created_at": note_row.created_at,
             }
         )
-
-    best_classification = "none"
-    best_scores = {"hard": 0.05, "soft": 0.15, "filler": 0.80}
-    created_or_updated: List[Commitment] = []
-
-    utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
-    assistant_reply = None
 
     # Active Agent Prep trigger: if the user directly asks to prep/research (e.g. "make an interview prep doc for Razorpay")
     # run Research & Prep immediately and return it inside assistant_reply (spoken via Bulbul!).
@@ -408,11 +408,8 @@ def process_utterance(
             if cls == "filler":
                 continue
 
-            collision_id = item.get("collision_with_id") or _detect_collision(db, due_iso)
-            if collision_id:
-                valid_col = db.query(Commitment).filter(Commitment.id == collision_id).first()
-                if not valid_col:
-                    collision_id = None
+            # Deterministic collision check only — never trust LLM-guessed collision IDs
+            collision_id = _detect_collision(db, due_iso)
 
             cowork_data = {
                 "cowork_draft_text": None,
@@ -460,11 +457,11 @@ def process_utterance(
                     else f"Heads up! At {t_label}, '{c.title}' overlaps with '{other_title}' — want to move one?"
                 )
                 audio_b64 = None
-                audio_fmt = "wav"
+                audio_fmt = "mp3"
                 if source_type in ("ambient_mic", "manual_text", "demo_replay"):
                     tts = synthesize_speech(alert_msg, language_code=detected_lang)
                     audio_b64 = tts.get("audio_base64")
-                    audio_fmt = tts.get("format", "wav")
+                    audio_fmt = tts.get("format", "mp3")
                 events_emitted.append(
                     {
                         "type": "COLLISION_DETECTED",

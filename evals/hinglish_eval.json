@@ -1,0 +1,20 @@
+[
+  { "id": "hard_01", "expected": "hard", "text": "Aaj shaam 6 baje tak Rohan ko investor pitch deck bhej dunga.", "note": "Outbound deadline with IST clock time" },
+  { "id": "hard_02", "expected": "hard", "text": "Kal subah 10 baje electricity bill Rs 2450 pay karna hai.", "note": "Protected bill with INR amount" },
+  { "id": "hard_03", "expected": "hard", "text": "Priya promised she will send the revised hostel rent receipt by Friday 5 PM.", "note": "Inbound promise" },
+  { "id": "hard_04", "expected": "hard", "text": "Monday ko 11 AM dentist appointment confirm hai, miss nahi karna.", "note": "Protected medical appointment" },
+  { "id": "hard_05", "expected": "hard", "text": "Aaj match mast tha yaar, waise suno kal subah 10 baje tak fee submit karni hai, dinner mein kya khayein?", "note": "Commitment buried mid-chatter" },
+  { "id": "hard_06", "expected": "hard", "text": "Kal 4 baje physics tuition hai, bilkul miss nahi karni.", "note": "Protected tuition" },
+  { "id": "filler_01", "expected": "filler", "text": "Haan yaar pakka, kabhi milte hain jaldi.", "note": "Classic Indian polite filler with word 'pakka'" },
+  { "id": "filler_02", "expected": "filler", "text": "Done boss, dekhte hain kya hota hai.", "note": "Workplace brush-off" },
+  { "id": "filler_03", "expected": "filler", "text": "Let's definitely catch up sometime soon yaar.", "note": "English-Hinglish social pleasantry" },
+  { "id": "filler_04", "expected": "filler", "text": "Chill scene hai, kar lenge kisi din.", "note": "Vague deferral filler" },
+  { "id": "filler_05", "expected": "filler", "text": "Haan bhai bilkul, contact mein rehna.", "note": "Warm goodbye filler" },
+  { "id": "filler_06", "expected": "filler", "text": "Accha theek hai, dekhenge baad mein.", "note": "Soft deflection" },
+  { "id": "soft_01", "expected": "soft", "text": "Shayad weekend pe resume update karne ka try karunga.", "note": "Conditional weekend intent" },
+  { "id": "soft_02", "expected": "soft", "text": "Dekhte hain agar time mila toh gym jaane ka soch raha hoon.", "note": "Tentative self-goal" },
+  { "id": "soft_03", "expected": "soft", "text": "Maybe I will check out that course next week.", "note": "Low-certainty English intent" },
+  { "id": "soft_04", "expected": "soft", "text": "Agar mood hua toh kal shaam notes organize kar lunga.", "note": "Mood-gated task" },
+  { "id": "chatter_01", "expected": "chatter", "text": "Yaar aaj Bangalore mein traffic bahut zyada tha.", "note": "Pure small talk" },
+  { "id": "chatter_02", "expected": "chatter", "text": "Dinner mein paneer butter masala order karein kya?", "note": "Casual meal chatter" }
+]

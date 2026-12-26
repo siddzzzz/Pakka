@@ -49,9 +49,10 @@ from backend.services.clone_service import (
     synthesize_cloned_nudge,
 )
 from backend.services.email_service import get_email_status, scan_and_schedule_emails
-from backend.services.cowork_service import generate_first_mile_pack, run_cowork_managed_agent
-from backend.services.demo_service import DEMO_SCENARIOS
+from backend.services.cowork_service import build_calendar_and_wa_links, generate_first_mile_pack, run_cowork_managed_agent
+from backend.services.demo_service import DEMO_SCENARIOS, load_instant_demo
 from backend.services.doc_service import parse_document_bytes
+from backend.services.limits import check_and_record_paid_call, get_usage_snapshot
 from backend.services.llm_service import generate_debrief_script
 from backend.services.mcp_service import handle_mcp_request
 from backend.services.pipeline import is_protected_commitment, process_utterance, serialize_commitment, serialize_utterance
@@ -198,11 +199,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_cors_origins = settings.cors_origins_list if settings.pakka_app_env == "production" else settings.cors_origins_list + ["http://localhost:5199", "http://127.0.0.1:5199"]
 app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins_list + ["*"],
-    allow_credentials=True,
+    allow_origins=list(dict.fromkeys(_cors_origins)) or ["http://localhost:5199"],
+    allow_credentials="*" not in _cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -265,8 +267,14 @@ def telemetry(db: Session = Depends(get_db)):
     return get_telemetry_summary(db)
 
 
+@app.get("/api/usage")
+def usage_stats(request: Request):
+    return get_usage_snapshot(request)
+
+
 @app.post("/api/ingest-text")
-async def ingest_text(payload: IngestTextRequest, db: Session = Depends(get_db)):
+async def ingest_text(payload: IngestTextRequest, request: Request, db: Session = Depends(get_db)):
+    check_and_record_paid_call(request, units=1)
     res = process_utterance(
         db=db,
         transcript=payload.text,
@@ -282,11 +290,13 @@ async def ingest_text(payload: IngestTextRequest, db: Session = Depends(get_db))
 
 @app.post("/api/ingest-audio")
 async def ingest_audio(
+    request: Request,
     file: UploadFile = File(...),
     mode: str = Form("dictate"),
     language_code: str = Form("hi-IN"),
     db: Session = Depends(get_db),
 ):
+    check_and_record_paid_call(request, units=1)
     raw = await file.read(MAX_AUDIO_BYTES + 1)
     if not raw:
         raise HTTPException(status_code=400, detail="Empty audio payload")
@@ -321,10 +331,12 @@ async def ingest_audio(
 
 @app.post("/api/ingest-document")
 async def ingest_document(
+    request: Request,
     file: UploadFile = File(...),
     language_code: str = Form("en-IN"),
     db: Session = Depends(get_db),
 ):
+    check_and_record_paid_call(request, units=1)
     raw = await file.read(MAX_DOC_BYTES + 1)
     if not raw:
         raise HTTPException(status_code=400, detail="Empty document payload")
@@ -488,7 +500,8 @@ async def defer_commitment(commitment_id: str, payload: DeferRequest, db: Sessio
 
 
 @app.post("/api/commitments/{commitment_id}/translate")
-def translate_commitment_draft(commitment_id: str, payload: TranslateRequest, db: Session = Depends(get_db)):
+def translate_commitment_draft(commitment_id: str, payload: TranslateRequest, request: Request, db: Session = Depends(get_db)):
+    check_and_record_paid_call(request, units=1)
     c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Commitment not found")
@@ -503,7 +516,48 @@ def translate_commitment_draft(commitment_id: str, payload: TranslateRequest, db
         "translated_text": res["translated_text"],
         "target_language_code": res["target_language_code"],
         "model": res["model"],
+        "integrity_ok": res.get("integrity_ok", True),
+        "missing_numbers": res.get("missing_numbers", []),
+        "warnings": res.get("warnings", []),
     }
+
+
+@app.post("/api/utterances/{utterance_id}/rescue")
+async def rescue_utterance(utterance_id: str, db: Session = Depends(get_db)):
+    """
+    Allow users to recover any utterance Pakka filtered as 'filler' or 'chatter'
+    with one tap — never permanently lose a real promise.
+    """
+    u = db.query(UtteranceLog).filter(UtteranceLog.id == utterance_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="Utterance not found")
+    title = (u.transcript_text or "Saved promise").strip()[:80]
+    links = build_calendar_and_wa_links(title, "Self", "outbound", None, title)
+    c = Commitment(
+        id=f"cmt_{uuid.uuid4().hex[:10]}",
+        utterance_id=u.id,
+        title=title,
+        direction="outbound",
+        counterparty="Self",
+        due_iso=None,
+        status="soft_maybe",
+        sincerity_prob=0.60,
+        deferral_count=0,
+        deferral_risk_prob=0.0,
+        collision_with_id=None,
+        cowork_draft_text=title,
+        gcal_url=links["gcal_url"],
+        whatsapp_url=links["whatsapp_url"],
+        ics_payload=links["ics_payload"],
+        reminder_sent=False,
+        created_at=now_ist_iso(),
+    )
+    u.classification = "soft"
+    db.add(c)
+    db.commit()
+    db.refresh(c)
+    await ws_manager.broadcast({"type": "INGEST_UPDATE", "data": {"source": "rescue_utterance"}})
+    return {"rescued": True, "commitment": serialize_commitment(c)}
 
 
 @app.get("/api/commitments/{commitment_id}/ics")
@@ -552,7 +606,8 @@ def circuit_breaker_respond(
 
 
 @app.post("/api/assistant/ask")
-def assistant_ask(payload: Dict[str, Any], db: Session = Depends(get_db)):
+def assistant_ask(payload: Dict[str, Any], request: Request, db: Session = Depends(get_db)):
+    check_and_record_paid_call(request, units=1)
     question = str(payload.get("question") or "").strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question is required")
@@ -582,7 +637,8 @@ async def resolve_conflict(commitment_id: str, payload: Dict[str, Any] | None = 
 
 
 @app.post("/api/commitments/{commitment_id}/research")
-def research_commitment(commitment_id: str, db: Session = Depends(get_db)):
+def research_commitment(commitment_id: str, request: Request, db: Session = Depends(get_db)):
+    check_and_record_paid_call(request, units=1)
     c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Commitment not found")
@@ -600,7 +656,8 @@ def email_status():
 
 
 @app.post("/api/email/scan")
-async def email_scan(payload: Dict[str, Any] | None = None, db: Session = Depends(get_db)):
+async def email_scan(request: Request, payload: Dict[str, Any] | None = None, db: Session = Depends(get_db)):
+    check_and_record_paid_call(request, units=2)
     use_sample = bool((payload or {}).get("use_sample", False))
     lang = str((payload or {}).get("language_code") or "en-IN")
     try:
@@ -619,13 +676,18 @@ def voice_clone_status():
 
 @app.post("/api/voice-clone/register")
 async def voice_clone_register(
+    request: Request,
     file: UploadFile = File(...),
     name: str = Form("Pakka Future-You"),
     language_code: str = Form("hi-IN"),
 ):
-    raw = await file.read()
+    check_and_record_paid_call(request, units=2)
+    raw = await file.read(MAX_AUDIO_BYTES + 1)
     if not raw:
         raise HTTPException(status_code=400, detail="Empty audio sample")
+    if len(raw) > MAX_AUDIO_BYTES:
+        del raw
+        raise HTTPException(status_code=413, detail="Voice sample exceeds 5 MB limit")
     try:
         return register_cloned_voice(raw, filename=file.filename or "sample.wav", name=name, language=language_code)
     except Exception as exc:
@@ -635,7 +697,8 @@ async def voice_clone_register(
 
 
 @app.post("/api/debrief/generate")
-def generate_debrief(payload: DebriefRequest, db: Session = Depends(get_db)):
+def generate_debrief(payload: DebriefRequest, request: Request, db: Session = Depends(get_db)):
+    check_and_record_paid_call(request, units=1)
     all_c = db.query(Commitment).all()
     all_u = db.query(UtteranceLog).all()
 
@@ -692,8 +755,17 @@ def generate_debrief(payload: DebriefRequest, db: Session = Depends(get_db)):
     }
 
 
+@app.post("/api/demo/instant")
+async def demo_instant(payload: DemoReplayRequest | None = None, db: Session = Depends(get_db)):
+    """Zero-credit instant demo (~20 ms, 0 Sarvam API calls) isolated to this browser session."""
+    res = load_instant_demo(db, reset_first=bool(payload.reset_first) if payload else True)
+    await ws_manager.broadcast({"type": "INGEST_UPDATE", "data": {"source": "instant_demo"}})
+    return res
+
+
 @app.post("/api/demo/replay")
-async def demo_replay(payload: DemoReplayRequest, db: Session = Depends(get_db)):
+async def demo_replay(payload: DemoReplayRequest, request: Request, db: Session = Depends(get_db)):
+    check_and_record_paid_call(request, units=len(DEMO_SCENARIOS))
     if payload.reset_first:
         reset_session_data(db, get_current_session_id())
 
@@ -716,7 +788,8 @@ async def demo_replay(payload: DemoReplayRequest, db: Session = Depends(get_db))
 
 
 @app.post("/api/benchmark/verify")
-def benchmark_verify(payload: VerifyRequest, db: Session = Depends(get_db)):
+def benchmark_verify(payload: VerifyRequest, request: Request, db: Session = Depends(get_db)):
+    check_and_record_paid_call(request, units=1)
     transcript = payload.transcript or ""
     title = ""
     if payload.commitment_id:
@@ -736,7 +809,8 @@ def benchmark_verify(payload: VerifyRequest, db: Session = Depends(get_db)):
 
 
 @app.post("/api/cowork/run")
-def cowork_run(payload: Dict[str, Any]):
+def cowork_run(payload: Dict[str, Any], request: Request):
+    check_and_record_paid_call(request, units=1)
     prompt = str(payload.get("prompt") or "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt is required")
@@ -756,14 +830,19 @@ def content_studio_voices(limit: int = 10):
 
 @app.post("/api/content-studio/dub")
 async def content_studio_dub(
+    request: Request,
     file: UploadFile = File(...),
     source_language_code: str = Form("hi-IN"),
     target_language_codes: str = Form("ta-IN"),
     job_name: str = Form("pakka-debrief-dub"),
 ):
-    raw = await file.read()
+    check_and_record_paid_call(request, units=3)
+    raw = await file.read(MAX_AUDIO_BYTES + 1)
     if not raw:
         raise HTTPException(status_code=400, detail="Empty audio file")
+    if len(raw) > MAX_AUDIO_BYTES:
+        del raw
+        raise HTTPException(status_code=413, detail="Audio file exceeds 5 MB limit")
     targets = [t.strip() for t in target_language_codes.split(",") if t.strip()] or ["ta-IN"]
     try:
         return start_content_studio_dub(
@@ -780,7 +859,8 @@ async def content_studio_dub(
 
 
 @app.post("/api/benchmark/race")
-def benchmark_race(payload: Dict[str, Any]):
+def benchmark_race(payload: Dict[str, Any], request: Request):
+    check_and_record_paid_call(request, units=2)
     text = str(payload.get("text") or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="text is required")

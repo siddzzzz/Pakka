@@ -1,0 +1,71 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Pakka Cowork & MCP Tools API",
+    "version": "1.0.0",
+    "description": "Deterministic commitment checks, IST free-slot lookup, and safe approval-gated UPI intents for Sarvam Cowork agents."
+  },
+  "servers": [
+    {
+      "url": "https://pakka-api-oz62.onrender.com",
+      "description": "Live Pakka API on Render"
+    }
+  ],
+  "paths": {
+    "/api/mcp": {
+      "post": {
+        "operationId": "pakka_mcp_jsonrpc",
+        "summary": "JSON-RPC 2.0 MCP endpoint for Sarvam Cowork",
+        "description": "Supports initialize, tools/list, and tools/call (check_commitment, find_free_ist_slots, create_safe_upi_intent).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["jsonrpc", "id", "method"],
+                "properties": {
+                  "jsonrpc": { "type": "string", "const": "2.0" },
+                  "id": { "type": ["string", "integer"] },
+                  "method": { "type": "string", "enum": ["initialize", "tools/list", "tools/call"] },
+                  "params": { "type": "object" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON-RPC 2.0 MCP response"
+          }
+        }
+      }
+    },
+    "/api/cowork/run": {
+      "post": {
+        "operationId": "run_pakka_cowork_agent",
+        "summary": "Execute Pakka's managed First-Mile Action Pack agent",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["prompt"],
+                "properties": {
+                  "prompt": { "type": "string" },
+                  "title": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "First-mile message, 3-step micro-checklist, engine metadata, and tool names."
+          }
+        }
+      }
+    }
+  }
+}

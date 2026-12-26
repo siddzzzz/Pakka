@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     )
 
     pakka_enable_credit_guard: bool = Field(default=True, alias="PAKKA_ENABLE_CREDIT_GUARD")
+    pakka_rate_limit_per_min: int = Field(default=20, alias="PAKKA_RATE_LIMIT_PER_MIN")
+    pakka_daily_paid_limit: int = Field(default=200, alias="PAKKA_DAILY_PAID_LIMIT")
     pakka_max_audio_seconds: float = Field(default=30.0, alias="PAKKA_MAX_AUDIO_SECONDS")
     pakka_min_audio_seconds: float = Field(default=1.2, alias="PAKKA_MIN_AUDIO_SECONDS")
 

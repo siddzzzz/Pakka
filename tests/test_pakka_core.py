@@ -24,10 +24,14 @@ from backend.services.cowork_service import (
     create_safe_upi_intent,
     format_first_mile_calendar_pack,
 )
+from backend.services.demo_service import load_instant_demo
 from backend.services.email_service import SAMPLE_EMAILS, _is_promotional_email
+from backend.services.limits import check_and_record_paid_call, get_usage_snapshot, reset_limits_for_tests
 from backend.services.mcp_service import MCP_TOOLS, handle_mcp_request
 from backend.services.pipeline import _detect_collision, is_prep_request, is_protected_commitment
 from backend.services.prism_service import _extract_choice_probs
+from backend.services.translate_service import verify_translation_integrity
+from backend.services.tts_service import sanitize_text_for_tts
 from backend.services.voice_agent_service import (
     BrowserWebSocketAudioInterface,
     build_samvaad_config,
@@ -419,6 +423,105 @@ class TestBrowserSessionIsolation(unittest.TestCase):
         self.assertEqual(r.headers.get("X-Pakka-Session"), sid)
         self.assertEqual(r.json()["session_id"], sid)
         self.assertEqual(r.json()["commitments"], 0)
+
+
+class TestSecurityAndOutputGuardrails(unittest.TestCase):
+    def test_tts_sanitizer_strips_markdown_html_and_urls(self) -> None:
+        raw = "## Your **appointment** is <b>confirmed</b> at https://example.com/map for ₹2,450"
+        cleaned = sanitize_text_for_tts(raw)
+        self.assertNotIn("##", cleaned)
+        self.assertNotIn("**", cleaned)
+        self.assertNotIn("<b>", cleaned)
+        self.assertNotIn("https://", cleaned)
+        self.assertIn("rupees 2,450", cleaned)
+        self.assertIn("the link", cleaned)
+
+    def test_translation_integrity_detects_dropped_numbers(self) -> None:
+        ok = verify_translation_integrity(
+            "Pay Rs 2,450 before 6:00 PM today.",
+            "இன்று மாலை 6:00 மணிக்குள் ரூ. 2,450 செலுத்தவும்.",
+        )
+        self.assertTrue(ok["integrity_ok"])
+        self.assertEqual(ok["missing_numbers"], [])
+
+        ok_indic = verify_translation_integrity(
+            "Pay 2450 by 6 PM",
+            "शाम ६ बजे तक २४५० का भुगतान करें",
+        )
+        self.assertTrue(ok_indic["integrity_ok"])
+
+        bad = verify_translation_integrity(
+            "Pay Rs 2,450 before 6:00 PM today.",
+            "இன்று மாலைக்குள் செலுத்தவும்.",
+        )
+        self.assertFalse(bad["integrity_ok"])
+        self.assertIn("2450", bad["missing_numbers"])
+
+    def test_rate_limiter_and_daily_usage_snapshot(self) -> None:
+        from types import SimpleNamespace
+        from fastapi import HTTPException
+
+        reset_limits_for_tests()
+        fake_req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
+        used, limit = check_and_record_paid_call(fake_req, units=1)
+        self.assertEqual(used, 1)
+        self.assertGreater(limit, 0)
+        snap = get_usage_snapshot(fake_req)
+        self.assertEqual(snap["daily_used"], 1)
+        self.assertEqual(snap["per_min_used"], 1)
+
+        with self.assertRaises(HTTPException) as ctx:
+            check_and_record_paid_call(fake_req, units=limit + 5)
+        self.assertEqual(ctx.exception.status_code, 429)
+        reset_limits_for_tests()
+
+    def test_instant_demo_and_utterance_rescue_are_zero_cost_and_isolated(self) -> None:
+        init_db()
+        client = TestClient(app)
+        sid = "pk_instant_demo_test_99"
+        r = client.post("/api/demo/instant", headers={"X-Pakka-Session": sid}, json={"live": False, "reset_first": True})
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["api_calls_used"], 0)
+        self.assertGreaterEqual(len(body["commitments"]), 3)
+
+        # Verify ledger sees the collision pair and rescue works on the polite filler
+        led = client.get("/api/ledger", headers={"X-Pakka-Session": sid}).json()
+        self.assertGreaterEqual(led["collision_count"], 1)
+        filler = next((u for u in led["recent_utterances"] if u["classification"] == "filler"), None)
+        self.assertIsNotNone(filler)
+
+        rescue = client.post(f"/api/utterances/{filler['id']}/rescue", headers={"X-Pakka-Session": sid})
+        self.assertEqual(rescue.status_code, 200)
+        self.assertTrue(rescue.json()["rescued"])
+
+        # Clean up test session rows
+        client.post("/api/session/reset", headers={"X-Pakka-Session": sid})
+
+    def test_instant_demo_helper_links_notes_to_utterance(self) -> None:
+        engine, db = _make_memory_db()
+        try:
+            tok = current_session_id.set("pk_demo_note_check_12")
+            try:
+                res = load_instant_demo(db, reset_first=True)
+                self.assertEqual(res["api_calls_used"], 0)
+                note = db.query(Note).first()
+                self.assertIsNotNone(note)
+                self.assertIsNotNone(note.utterance_id)
+            finally:
+                current_session_id.reset(tok)
+        finally:
+            db.close()
+            engine.dispose()
+
+    def test_usage_endpoint_returns_budget_metadata(self) -> None:
+        client = TestClient(app)
+        r = client.get("/api/usage")
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertIn("daily_used", body)
+        self.assertIn("daily_limit", body)
+        self.assertIn("per_min_limit", body)
 
 
 if __name__ == "__main__":

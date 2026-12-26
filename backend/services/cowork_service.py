@@ -14,7 +14,6 @@ from backend.config import get_sarvam_client, settings
 from backend.services.telemetry import log_telemetry
 
 IST = ZoneInfo(settings.pakka_timezone)
-_CACHED_AGENT_ID: str | None = None
 
 
 def _parse_due_dt(due_iso: str | None) -> datetime:

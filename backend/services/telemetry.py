@@ -56,15 +56,16 @@ def get_telemetry_summary(db: Session) -> Dict[str, Any]:
     last_status_rows = (
         db.query(TelemetryEvent)
         .order_by(TelemetryEvent.timestamp_ist.desc())
-        .limit(60)
         .all()
     )
     last_status: Dict[str, str] = {}
     last_model: Dict[str, str] = {}
-    for ev in last_status_rows:
+    for idx, ev in enumerate(last_status_rows):
         if ev.product not in last_status:
             last_status[ev.product] = ev.status
             last_model[ev.product] = ev.model
+        if idx >= 25 and len(last_status) >= len(SARVAM_PRODUCTS_CATALOG):
+            break
 
     products: List[Dict[str, Any]] = []
     for item in SARVAM_PRODUCTS_CATALOG:

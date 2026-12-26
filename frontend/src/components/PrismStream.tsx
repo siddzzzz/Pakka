@@ -1,16 +1,18 @@
-import { ChevronDown, ShieldCheck } from 'lucide-react'
+import { ChevronDown, Plus, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import type { Utterance } from '../types'
 
 interface Props {
   utterances: Utterance[]
+  onRescue?: (id: string) => void
 }
 
-export function PrismStream({ utterances }: Props) {
+export function PrismStream({ utterances, onRescue }: Props) {
   const [open, setOpen] = useState(false)
 
   const chatterCount = utterances.filter((u) => u.classification === 'chatter').length
   const fillerCount = utterances.filter((u) => u.classification === 'filler').length
+  const noteCount = utterances.filter((u) => u.classification === 'note').length
   const keptCount = utterances.filter((u) => u.classification === 'hard' || u.classification === 'soft').length
 
   return (
@@ -32,7 +34,7 @@ export function PrismStream({ utterances }: Props) {
             <div className="truncate text-[11px] text-[#71717A]">
               {utterances.length === 0
                 ? 'Audio is wiped right after transcription · 0 bytes saved'
-                : `${keptCount} kept · ${chatterCount} chat ignored · ${fillerCount} filler filtered · 0B saved`}
+                : `${keptCount} kept${noteCount > 0 ? ` · ${noteCount} note` : ''} · ${chatterCount} chat ignored · ${fillerCount} filler filtered · 0B saved`}
             </div>
           </div>
         </div>
@@ -48,22 +50,32 @@ export function PrismStream({ utterances }: Props) {
           ) : (
             utterances.map((u) => {
               const isChatter = u.classification === 'chatter'
+              const isNote = u.classification === 'note'
+              const isQuestion = u.classification === 'question'
               const isFiller = u.classification === 'filler' || u.classification === 'none'
               const isHard = u.classification === 'hard'
 
               const pillCls = isHard
                 ? 'bg-emerald-50 text-emerald-700'
-                : u.classification === 'soft'
+                : isNote
                   ? 'bg-amber-50 text-amber-700'
-                  : 'bg-zinc-100 text-zinc-500'
+                  : isQuestion
+                    ? 'bg-zinc-100 text-[#18181B]'
+                    : u.classification === 'soft'
+                      ? 'bg-amber-50 text-amber-700'
+                      : 'bg-zinc-100 text-zinc-500'
 
               const pillText = isHard
                 ? `${Math.round(u.prism_scores.hard * 100)}% Promise`
-                : u.classification === 'soft'
-                  ? `${Math.round(u.prism_scores.hard * 100)}% Maybe`
-                  : isChatter
-                    ? 'Chat ignored'
-                    : 'Filler filtered'
+                : isNote
+                  ? 'Saved note'
+                  : isQuestion
+                    ? 'Answered'
+                    : u.classification === 'soft'
+                      ? `${Math.round(u.prism_scores.hard * 100)}% Maybe`
+                      : isChatter
+                        ? 'Chat ignored'
+                        : 'Filler filtered'
 
               return (
                 <div
@@ -74,7 +86,19 @@ export function PrismStream({ utterances }: Props) {
                     <span className="font-mono text-[#A1A1AA] tabular-nums">
                       {u.timestamp_ist.slice(11, 16)} IST · {u.stt_engine}
                     </span>
-                    <span className={`rounded-full px-2 py-0.5 font-semibold ${pillCls}`}>{pillText}</span>
+                    <div className="flex items-center gap-1.5">
+                      {(isFiller || isChatter) && onRescue && (
+                        <button
+                          type="button"
+                          onClick={() => onRescue(u.id)}
+                          className="inline-flex items-center gap-0.5 rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-2 py-0.5 text-[10px] font-semibold text-[#52525B] transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+                          title="Actually keep this as a Maybe task"
+                        >
+                          <Plus className="h-2.5 w-2.5" /> Keep
+                        </button>
+                      )}
+                      <span className={`rounded-full px-2 py-0.5 font-semibold ${pillCls}`}>{pillText}</span>
+                    </div>
                   </div>
                   <p
                     className={`text-xs leading-relaxed ${

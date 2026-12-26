@@ -19,7 +19,7 @@ import type {
   NoteItem,
   TelemetrySummary,
 } from './types'
-import { encodeWavFromChunks, playBase64Audio } from './utils/audio'
+import { encodeWavFromChunks, isAudioPlaying, playBase64Audio } from './utils/audio'
 
 const RMS_THRESHOLD = 0.018
 const SPEECH_TRIGGER_MS = 300
@@ -57,6 +57,13 @@ export default function App() {
 
   const [busy, setBusy] = useState(false)
   const [isReplaying, setIsReplaying] = useState(false)
+  const [guideDismissed, setGuideDismissed] = useState(() => {
+    try {
+      return window.localStorage.getItem('pakka_guide_dismissed') === '1'
+    } catch {
+      return false
+    }
+  })
   const [assistantReply, setAssistantReply] = useState<AssistantReply | null>(null)
   const [resolvingId, setResolvingId] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; tone: 'emerald' | 'amber' | 'coral' | 'neutral' } | null>(null)
@@ -231,7 +238,13 @@ export default function App() {
 
   const startMic = useCallback(async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      })
       mediaStreamRef.current = stream
       const ctx = new AudioContext()
       audioCtxRef.current = ctx
@@ -246,7 +259,11 @@ export default function App() {
         const copy = new Float32Array(input.length)
         copy.set(input)
 
-        if (mutedRef.current) return
+        if (mutedRef.current || isAudioPlaying()) {
+          // Pause intake while muted OR while Pakka's own Bulbul voice is speaking (prevents self-echo loop)
+          speechAboveSinceRef.current = null
+          return
+        }
 
         let sum = 0
         for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i]
@@ -408,15 +425,24 @@ export default function App() {
   const handleRunReplay = async () => {
     setIsReplaying(true)
     setActiveTab('live')
-    notify('Playing a sample day…', 'neutral')
     try {
-      await api.runDemoReplay(true, false)
-      notify('Sample day ready — check Today & Calendar!', 'emerald')
+      await api.runInstantDemo(true)
+      notify('Sample day loaded instantly (0 API calls) — check Today & Calendar!', 'emerald')
       await refreshAll()
     } catch (err) {
       notify(`Demo error: ${err instanceof Error ? err.message : 'error'}`, 'coral')
     } finally {
       setIsReplaying(false)
+    }
+  }
+
+  const handleRescue = async (utteranceId: string) => {
+    try {
+      await api.rescueUtterance(utteranceId)
+      notify('Moved into Maybe so you can lock it anytime', 'amber')
+      await refreshAll()
+    } catch (err) {
+      notify(`Couldn't recover item: ${err instanceof Error ? err.message : 'error'}`, 'coral')
     }
   }
 
@@ -450,8 +476,12 @@ export default function App() {
 
   const handleTranslate = async (id: string, lang: string) => {
     try {
-      await api.translateDraft(id, lang)
-      notify('Draft translated!', 'emerald')
+      const res = await api.translateDraft(id, lang)
+      if (res.integrity_ok === false && res.warnings?.length) {
+        notify(`Check translation: ${res.warnings[0]}`, 'amber')
+      } else {
+        notify('Draft translated & numbers verified!', 'emerald')
+      }
       await refreshAll()
     } catch (err) {
       notify(`Translate error: ${err instanceof Error ? err.message : 'error'}`, 'coral')
@@ -540,6 +570,27 @@ export default function App() {
 
       {/* Spacious Centered Mobile-First Content */}
       <main className="mx-auto max-w-3xl px-4 pb-28 pt-5 sm:px-6 md:pb-12">
+        {!guideDismissed && activeTab === 'live' && ledger.audio_purged_count === 0 && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-4 py-2.5 text-xs text-emerald-950">
+            <span>
+              <b>Quick tour:</b> Tap <b>Demo</b> for a free sample day → open <b>Calendar</b> to see the 10 AM overlap → open <b>Insights</b> to race Prism vs. Token Factory.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setGuideDismissed(true)
+                try {
+                  window.localStorage.setItem('pakka_guide_dismissed', '1')
+                } catch {
+                  // ignore
+                }
+              }}
+              className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+            >
+              Got it
+            </button>
+          </div>
+        )}
         {activeTab === 'live' && (
           <div className="space-y-5">
             <AmbientCapture
@@ -579,7 +630,7 @@ export default function App() {
               }}
             />
 
-            <PrismStream utterances={ledger.recent_utterances} />
+            <PrismStream utterances={ledger.recent_utterances} onRescue={handleRescue} />
           </div>
         )}
 

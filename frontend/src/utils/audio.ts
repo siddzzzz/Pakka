@@ -76,6 +76,19 @@ let activeAudio: HTMLAudioElement | null = null
 let lastSignature = ''
 let lastPlayedAt = 0
 
+export function isAudioPlaying(): boolean {
+  if (activeAudio && !activeAudio.paused && !activeAudio.ended) {
+    return true
+  }
+  if (typeof document !== 'undefined') {
+    const els = document.querySelectorAll('audio')
+    for (let i = 0; i < els.length; i++) {
+      if (!els[i].paused && !els[i].ended) return true
+    }
+  }
+  return false
+}
+
 export function stopActiveAudio(): void {
   if (activeAudio) {
     try {

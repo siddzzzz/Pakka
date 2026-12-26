@@ -59,7 +59,6 @@ def transcribe_ephemeral(
                     model=settings.sarvam_saaras_model,
                     mode="codemix" if lang == "hi-IN" else "translate",
                     language_code=lang,
-                    keyterms=["Pakka", "kal", "parso", "shaam", "deck", "deadline", "Rohan"],
                 )
                 text = _extract_transcript(resp)
                 detected = getattr(resp, "language_code", None) or lang

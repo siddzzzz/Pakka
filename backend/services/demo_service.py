@@ -1,6 +1,15 @@
 from __future__ import annotations
 
-from typing import Dict, List
+import json
+import uuid
+from datetime import timedelta
+from typing import Any, Dict, List
+
+from sqlalchemy.orm import Session
+
+from backend.db import Commitment, Note, UtteranceLog, get_current_session_id, now_ist, now_ist_iso, reset_session_data
+from backend.services.cowork_service import build_calendar_and_wa_links
+from backend.services.pipeline import serialize_commitment, serialize_utterance
 
 DEMO_SCENARIOS: List[Dict[str, str]] = [
     {
@@ -29,3 +38,220 @@ DEMO_SCENARIOS: List[Dict[str, str]] = [
         "stt_engine": "saaras",
     },
 ]
+
+
+def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
+    """
+    Zero-credit instant demo loader (0 Sarvam API calls, ~20 ms).
+    Populates ONLY the caller's isolated browser session with a realistic day:
+    ignored chatter, dropped polite filler, outbound tasks, inbound promise,
+    a real 10:00 AM IST visual overlap, a soft maybe, and an auto-captured note.
+    """
+    sid = get_current_session_id()
+    if reset_first:
+        reset_session_data(db, sid)
+
+    base = now_ist()
+    now_iso = now_ist_iso()
+    today = base.strftime("%Y-%m-%d")
+    tmrw = (base + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    def _utt(text: str, stt: str, lang: str, cls: str, scores: Dict[str, float]) -> UtteranceLog:
+        u = UtteranceLog(
+            id=f"utt_{uuid.uuid4().hex[:10]}",
+            session_id=sid,
+            timestamp_ist=now_iso,
+            source_type="instant_demo",
+            stt_engine=stt,
+            detected_lang=lang,
+            transcript_text=text,
+            audio_purged=True,
+            classification=cls,
+            prism_scores_json=json.dumps(scores),
+        )
+        db.add(u)
+        return u
+
+    u_chat = _utt(
+        "Yaar aaj Bangalore mein traffic bahut zyada tha, shaam ko filter coffee peete hain.",
+        "dictate",
+        "hi-IN",
+        "chatter",
+        {"hard": 0.03, "soft": 0.12, "filler": 0.85},
+    )
+    u_filler = _utt(
+        "Haan yaar pakka, kabhi jaldi milte hain, chill scene hai.",
+        "dictate",
+        "hi-IN",
+        "filler",
+        {"hard": 0.01, "soft": 0.06, "filler": 0.93},
+    )
+    u_bill = _utt(
+        "Aaj match mast tha yaar, waise suno kal subah 10 baje tak electricity bill Rs 2,450 bharna hai, baaki dinner mein kya order karein?",
+        "dictate",
+        "hi-IN",
+        "hard",
+        {"hard": 0.94, "soft": 0.04, "filler": 0.02},
+    )
+    u_deck = _utt(
+        "Aaj shaam 6 baje tak Rohan ko investor pitch deck bhej dunga.",
+        "dictate",
+        "hi-IN",
+        "hard",
+        {"hard": 0.96, "soft": 0.03, "filler": 0.01},
+    )
+    u_inbound = _utt(
+        "Priya said she will send the revised hostel rent receipt by tomorrow 10 AM IST.",
+        "saaras",
+        "ta-IN",
+        "hard",
+        {"hard": 0.95, "soft": 0.03, "filler": 0.02},
+    )
+    u_soft = _utt(
+        "Shayad weekend pe resume update karne ka try karunga.",
+        "dictate",
+        "hi-IN",
+        "soft",
+        {"hard": 0.54, "soft": 0.39, "filler": 0.07},
+    )
+    u_note = _utt(
+        "Wi-Fi password for the Indiranagar studio is pakka2026.",
+        "dictate",
+        "en-IN",
+        "note",
+        {"hard": 0.0, "soft": 0.0, "filler": 0.0},
+    )
+
+    bill_id = f"cmt_{uuid.uuid4().hex[:10]}"
+    deck_id = f"cmt_{uuid.uuid4().hex[:10]}"
+    rent_id = f"cmt_{uuid.uuid4().hex[:10]}"
+    soft_id = f"cmt_{uuid.uuid4().hex[:10]}"
+
+    bill_draft = (
+        "Quick reminder to pay the BESCOM electricity bill (Rs 2,450) before tomorrow 10:00 AM IST.\n\n"
+        "1. Open Bharat BillPay or your UPI app (under 2 min).\n"
+        "2. Verify Account #4419 and Rs 2,450 amount.\n"
+        "3. Tap Approve & Pay manually inside your UPI app."
+    )
+    deck_draft = (
+        "Hi Rohan, sending the investor pitch deck across by 6:00 PM IST today.\n\n"
+        "1. Open the deck file and confirm Slide 1 date (under 2 min).\n"
+        "2. Export final PDF.\n"
+        "3. Send on WhatsApp or email before 6 PM."
+    )
+    rent_draft = (
+        "Hi Priya, gentle follow-up on the revised hostel rent receipt promised for tomorrow 10:00 AM IST.\n\n"
+        "1. Check WhatsApp/email for Priya's reply (under 2 min).\n"
+        "2. Send the polite nudge below if overdue.\n"
+        "3. Save the receipt PDF once received."
+    )
+
+    bill_links = build_calendar_and_wa_links("Pay electricity bill (Rs 2,450)", "BESCOM", "outbound", f"{tmrw}T10:00:00+05:30", bill_draft)
+    deck_links = build_calendar_and_wa_links("Send investor pitch deck to Rohan", "Rohan", "outbound", f"{today}T18:00:00+05:30", deck_draft)
+    rent_links = build_calendar_and_wa_links("Revised hostel rent receipt from Priya", "Priya", "inbound", f"{tmrw}T10:00:00+05:30", rent_draft)
+
+    commitments = [
+        Commitment(
+            id=bill_id,
+            session_id=sid,
+            utterance_id=u_bill.id,
+            title="Pay electricity bill (Rs 2,450)",
+            direction="outbound",
+            counterparty="BESCOM",
+            due_iso=f"{tmrw}T10:00:00+05:30",
+            status="scheduled",
+            sincerity_prob=0.94,
+            deferral_count=0,
+            deferral_risk_prob=0.05,
+            collision_with_id=rent_id,
+            cowork_draft_text=bill_draft,
+            gcal_url=bill_links["gcal_url"],
+            whatsapp_url=bill_links["whatsapp_url"],
+            ics_payload=bill_links["ics_payload"],
+            reminder_sent=False,
+            created_at=now_iso,
+        ),
+        Commitment(
+            id=deck_id,
+            session_id=sid,
+            utterance_id=u_deck.id,
+            title="Send investor pitch deck to Rohan",
+            direction="outbound",
+            counterparty="Rohan",
+            due_iso=f"{today}T18:00:00+05:30",
+            status="scheduled",
+            sincerity_prob=0.96,
+            deferral_count=0,
+            deferral_risk_prob=0.04,
+            collision_with_id=None,
+            cowork_draft_text=deck_draft,
+            gcal_url=deck_links["gcal_url"],
+            whatsapp_url=deck_links["whatsapp_url"],
+            ics_payload=deck_links["ics_payload"],
+            reminder_sent=False,
+            created_at=now_iso,
+        ),
+        Commitment(
+            id=rent_id,
+            session_id=sid,
+            utterance_id=u_inbound.id,
+            title="Revised hostel rent receipt from Priya",
+            direction="inbound",
+            counterparty="Priya",
+            due_iso=f"{tmrw}T10:00:00+05:30",
+            status="scheduled",
+            sincerity_prob=0.95,
+            deferral_count=0,
+            deferral_risk_prob=0.0,
+            collision_with_id=bill_id,
+            cowork_draft_text=rent_draft,
+            gcal_url=rent_links["gcal_url"],
+            whatsapp_url=rent_links["whatsapp_url"],
+            ics_payload=rent_links["ics_payload"],
+            reminder_sent=False,
+            created_at=now_iso,
+        ),
+        Commitment(
+            id=soft_id,
+            session_id=sid,
+            utterance_id=u_soft.id,
+            title="Update resume over the weekend",
+            direction="outbound",
+            counterparty="Self",
+            due_iso=f"{tmrw}T00:00:00+05:30",
+            status="soft_maybe",
+            sincerity_prob=0.54,
+            deferral_count=0,
+            deferral_risk_prob=0.0,
+            collision_with_id=None,
+            cowork_draft_text=None,
+            gcal_url=None,
+            whatsapp_url=None,
+            ics_payload=None,
+            reminder_sent=False,
+            created_at=now_iso,
+        ),
+    ]
+    for c in commitments:
+        db.add(c)
+
+    note = Note(
+        id=f"note_{uuid.uuid4().hex[:10]}",
+        session_id=sid,
+        utterance_id=u_note.id,
+        title="Studio Wi-Fi password",
+        content="Indiranagar studio Wi-Fi password is pakka2026.",
+        category="reference",
+        created_at=now_iso,
+    )
+    db.add(note)
+    db.commit()
+
+    utterances = [u_chat, u_filler, u_bill, u_deck, u_inbound, u_soft, u_note]
+    return {
+        "mode": "instant_free_demo",
+        "api_calls_used": 0,
+        "commitments": [serialize_commitment(c) for c in commitments],
+        "utterances": [serialize_utterance(u) for u in utterances],
+        "note": {"id": note.id, "title": note.title, "content": note.content, "category": note.category},
+    }
