@@ -269,6 +269,9 @@ export default function App() {
                 const c = res.utterance.classification
                 if (res.assistant_reply) {
                   setAssistantReply(res.assistant_reply)
+                  if (res.assistant_reply.audio_base64) {
+                    playBase64Audio(res.assistant_reply.audio_base64, res.assistant_reply.audio_format || 'wav')
+                  }
                   notify('Answered from your live schedule · Audio wiped', 'emerald')
                 } else {
                   notify(
@@ -313,6 +316,9 @@ export default function App() {
       const c = res.utterance.classification
       if (res.assistant_reply) {
         setAssistantReply(res.assistant_reply)
+        if (res.assistant_reply.audio_base64) {
+          playBase64Audio(res.assistant_reply.audio_base64, res.assistant_reply.audio_format || 'wav')
+        }
         notify('Answered from your schedule', 'emerald')
       } else {
         setAssistantReply(null)

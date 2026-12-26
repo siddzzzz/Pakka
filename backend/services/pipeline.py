@@ -133,9 +133,9 @@ def process_utterance(
     utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
     assistant_reply = None
 
-    # Personal Assistant mode: answer schedule / free-time questions directly
+    # Personal Assistant mode: answer schedule / free-time questions directly and speak via Bulbul
     if conv_type == "question" and not extracted:
-        assistant_reply = answer_schedule_question(db, clean, language_code=detected_lang, speak=False)
+        assistant_reply = answer_schedule_question(db, clean, language_code=detected_lang, speak=True)
         utt = UtteranceLog(
             id=utterance_id,
             timestamp_ist=now_iso,
