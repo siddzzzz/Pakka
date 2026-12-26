@@ -12,8 +12,8 @@ Pakka integrates with **Sarvam Cowork (`sarvam-managed-agents`)** in two ways:
 
 ## Connect Pakka to Sarvam Cowork (MCP)
 
-1. Deploy Pakka's backend (see [`render.yaml`](../render.yaml)). Your MCP endpoint is `https://YOUR-API/api/mcp`.
-2. In [Sarvam Indus / Cowork](https://indus.sarvam.ai/indus), open **Connectors** → **Add Custom Connector**, paste `https://YOUR-API/api/mcp`, and select no sign-in.
+1. Use the live MCP endpoint **`https://pakka-api-oz62.onrender.com/api/mcp`** (or deploy your own via [`render.yaml`](../render.yaml)).
+2. In [Sarvam Indus / Cowork](https://indus.sarvam.ai/indus), open **Connectors** → **Add Custom Connector**, paste `https://pakka-api-oz62.onrender.com/api/mcp`, and select no sign-in.
 3. Create a Cowork agent, attach the Pakka connector (and optionally Gmail), and paste the instructions below.
 
 ### Agent Instructions

@@ -12,14 +12,15 @@
 </p>
 
 <p align="center">
-  <a href="#try-it-in-60-seconds"><b>Try it in 60 seconds</b></a> ·
+  <a href="https://pakka-indol.vercel.app"><b>Open the live app →</b></a> ·
+  <a href="#try-it-in-60-seconds">Try it in 60 seconds</a> ·
   <a href="#how-sarvam-is-used">How Sarvam is used</a> ·
   <a href="#live-benchmark-sarvam-prism-vs-token-factory">Benchmarks</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#deploy-your-own">Deploy</a>
+  <a href="#architecture">Architecture</a>
 </p>
 
 <p align="center">
+  <img alt="Live on Vercel" src="https://img.shields.io/badge/Live_Demo-pakka--indol.vercel.app-000000?logo=vercel&logoColor=white" />
   <img alt="Sarvam Products" src="https://img.shields.io/badge/Sarvam_AI-11%2F11_products-10B981" />
   <img alt="Indian Languages" src="https://img.shields.io/badge/Indian_Languages-10_%2B_English-18181B" />
   <img alt="Prism Speedup" src="https://img.shields.io/badge/Sarvam_Prism-9.95x_faster-10B981" />
@@ -66,7 +67,7 @@ Existing to-do apps fail twice: they force manual typing, and when you fall behi
 
 ## Try It in 60 Seconds
 
-1. Start Pakka locally (Windows: double-click [`start-windows.bat`](start-windows.bat), or see [Run It Locally](#run-it-locally)) and open **`http://localhost:5199`**.
+1. Open **[pakka-indol.vercel.app](https://pakka-indol.vercel.app)** *(live API: [health](https://pakka-api-oz62.onrender.com/api/health) · [Swagger docs](https://pakka-api-oz62.onrender.com/docs))* — or run locally with [`start-windows.bat`](start-windows.bat).
 2. Click **Demo** (top right) or tap the **Try** chips (**Polite filler** → **Mid-chat promise** → **Overlap test** → **Interview prep**).
 3. Open the **Calendar** tab to see the **MS Teams–style `7 AM – 11 PM IST` overlap grid** — click **Auto-Resolve Overlap** to move a collision into the next free IST slot with a drafted reschedule note.
 4. Expand any promise card to **Copy**, open **WhatsApp** / **Google Calendar**, download **`.ics`**, **Translate** into 10 Indian languages, click **Research & Prep**, or click **Defer** twice to trigger the **60s Reset**.
