@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { API_BASE, api } from './api'
+import { API_BASE, api, getSessionId } from './api'
 import { AmbientCapture } from './components/AmbientCapture'
 import { BenchmarkModal } from './components/BenchmarkModal'
 import { CalendarView } from './components/CalendarView'
@@ -139,7 +139,7 @@ export default function App() {
       const wsBase = API_BASE
         ? API_BASE.replace(/^http/, 'ws')
         : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`
-      ws = new WebSocket(`${wsBase}/ws/events`)
+      ws = new WebSocket(`${wsBase}/ws/events?session_id=${encodeURIComponent(getSessionId())}`)
       ws.onopen = () => {
         setWsConnected(true)
         backoffMs = 3000

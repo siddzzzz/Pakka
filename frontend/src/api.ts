@@ -17,9 +17,46 @@ import type {
 
 export const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
 
+const SESSION_KEY = 'pakka_session_id'
+
+function generateSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `pk_${crypto.randomUUID().replace(/-/g, '')}`
+  }
+  return `pk_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
+}
+
+export function getSessionId(): string {
+  if (typeof window === 'undefined') return 'default'
+  try {
+    let sid = window.localStorage.getItem(SESSION_KEY)
+    if (!sid || sid.length < 8) {
+      sid = generateSessionId()
+      window.localStorage.setItem(SESSION_KEY, sid)
+    }
+    return sid
+  } catch {
+    return 'default'
+  }
+}
+
+export function rotateSessionId(): string {
+  const next = generateSessionId()
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(SESSION_KEY, next)
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return next
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`
-  const res = await fetch(fullUrl, init)
+  const headers = new Headers(init?.headers)
+  headers.set('X-Pakka-Session', getSessionId())
+  const res = await fetch(fullUrl, { ...init, headers })
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`
     try {
@@ -35,6 +72,11 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => req<{ status: string; active_products: number; total_products: number }>('/api/health'),
+  sessionInfo: () =>
+    req<{ session_id: string; commitments: number; utterances: number; notes: number; active_ws_sessions: number }>(
+      '/api/session/info',
+    ),
+  resetSession: () => req<{ session_id: string; deleted: Record<string, number> }>('/api/session/reset', { method: 'POST' }),
   languages: () => req<{ languages: LanguageInfo[]; default: string }>('/api/languages'),
   notes: () => req<{ notes: NoteItem[] }>('/api/notes'),
   deleteNote: (id: string) => req<{ deleted: boolean; id: string }>(`/api/notes/${id}`, { method: 'DELETE' }),

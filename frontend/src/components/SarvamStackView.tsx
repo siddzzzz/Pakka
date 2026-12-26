@@ -1,6 +1,6 @@
-import { CheckCircle2, ChevronDown, Gauge, Loader2, Mail, Mic, Play, RefreshCw, Square, Volume2, Wrench } from 'lucide-react'
+import { CheckCircle2, ChevronDown, Gauge, Loader2, Mail, Mic, Play, RefreshCw, Shield, Square, Trash2, Volume2, Wrench } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api } from '../api'
+import { api, getSessionId, rotateSessionId } from '../api'
 import type {
   CoworkRunResult,
   DebriefResponse,
@@ -59,6 +59,11 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
   const [coworkTesting, setCoworkTesting] = useState(false)
   const [coworkResult, setCoworkResult] = useState<CoworkRunResult | null>(null)
   const [coworkErr, setCoworkErr] = useState<string | null>(null)
+
+  // Private browser session state
+  const [sessionId, setSessionId] = useState(() => getSessionId())
+  const [sessionBusy, setSessionBusy] = useState(false)
+  const [sessionMsg, setSessionMsg] = useState<string | null>(null)
 
   const streamRef = useRef<MediaStream | null>(null)
   const ctxRef = useRef<AudioContext | null>(null)
@@ -220,6 +225,27 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
     } finally {
       setLoading(false)
     }
+  }
+
+  async function handleClearSession() {
+    setSessionBusy(true)
+    setSessionMsg(null)
+    try {
+      await api.resetSession()
+      setSessionMsg('Cleared your browser session. Other visitors are unaffected.')
+      onRefresh()
+    } catch (err) {
+      setSessionMsg(err instanceof Error ? err.message : 'Could not clear session')
+    } finally {
+      setSessionBusy(false)
+    }
+  }
+
+  function handleNewSession() {
+    const next = rotateSessionId()
+    setSessionId(next)
+    setSessionMsg('Switched to a fresh isolated session — reloading…')
+    window.setTimeout(() => window.location.reload(), 400)
   }
 
   return (
@@ -643,6 +669,36 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
             </div>
           </div>
         )}
+      </section>
+
+      {/* Card 6: Isolated Browser Session Controls */}
+      <section className="rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+              <Shield className="h-3.5 w-3.5" /> Private Browser Session
+            </div>
+            <p className="mt-1.5 text-xs text-[#71717A]">
+              Your tasks, calendar, and notes stay isolated to this browser (<code className="rounded bg-[#FAF9F6] px-1">{sessionId.slice(0, 12)}…</code>).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleClearSession}
+              disabled={sessionBusy}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#52525B] transition hover:border-rose-200 hover:text-rose-600 active:scale-95 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Clear My Data
+            </button>
+            <button
+              onClick={handleNewSession}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#18181B] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95"
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> New Session
+            </button>
+          </div>
+        </div>
+        {sessionMsg && <p className="mt-2.5 text-xs font-medium text-emerald-700">{sessionMsg}</p>}
       </section>
     </div>
   )

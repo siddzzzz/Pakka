@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Dict, List
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import Response
@@ -21,10 +21,14 @@ from backend.db import (
     Note,
     SessionLocal,
     UtteranceLog,
+    current_session_id,
+    get_current_session_id,
     get_db,
     init_db,
     now_ist,
     now_ist_iso,
+    reset_session_data,
+    sanitize_session_id,
 )
 from backend.schemas import (
     CircuitBreakerRespondRequest,
@@ -72,25 +76,43 @@ from backend.services.voice_agent_service import (
 
 class ConnectionManager:
     def __init__(self) -> None:
-        self.active: List[WebSocket] = []
+        self.active: Dict[str, List[WebSocket]] = {}
 
-    async def connect(self, ws: WebSocket) -> None:
+    async def connect(self, ws: WebSocket, session_id: str = "default") -> str:
+        sid = sanitize_session_id(session_id)
         await ws.accept()
-        self.active.append(ws)
+        self.active.setdefault(sid, []).append(ws)
+        return sid
 
-    def disconnect(self, ws: WebSocket) -> None:
-        if ws in self.active:
-            self.active.remove(ws)
+    def disconnect(self, ws: WebSocket, session_id: str = "default") -> None:
+        sid = sanitize_session_id(session_id)
+        conns = self.active.get(sid)
+        if not conns:
+            return
+        if ws in conns:
+            conns.remove(ws)
+        if not conns:
+            self.active.pop(sid, None)
 
-    async def broadcast(self, event: Dict[str, Any]) -> None:
+    def has_connections(self) -> bool:
+        return bool(self.active)
+
+    def active_session_ids(self) -> List[str]:
+        return list(self.active.keys())
+
+    async def broadcast(self, event: Dict[str, Any], session_id: str | None = None) -> None:
+        sid = sanitize_session_id(session_id or get_current_session_id())
+        conns = list(self.active.get(sid) or [])
+        if not conns:
+            return
         stale: List[WebSocket] = []
-        for ws in self.active:
+        for ws in conns:
             try:
                 await ws.send_json(event)
             except Exception:
                 stale.append(ws)
         for ws in stale:
-            self.disconnect(ws)
+            self.disconnect(ws, sid)
 
 
 ws_manager = ConnectionManager()
@@ -115,17 +137,23 @@ def _compact_ledger_item(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def reminder_ticker() -> None:
-    """Lightweight 30-second background scheduler for T-15m / T-0 reminders & inbound overdue chases."""
+    """Lightweight 30-second background scheduler scoped to active browser WebSocket sessions."""
     while True:
         await asyncio.sleep(30)
-        if not ws_manager.active:
+        active_sids = ws_manager.active_session_ids()
+        if not active_sids:
             continue
         db = SessionLocal()
         try:
             current = now_ist()
             rows = (
                 db.query(Commitment)
-                .filter(Commitment.status.in_(["scheduled", "circuit_broken"]), Commitment.reminder_sent == False)  # noqa: E712
+                .execution_options(skip_session_scope=True)
+                .filter(
+                    Commitment.session_id.in_(active_sids),
+                    Commitment.status.in_(["scheduled", "circuit_broken"]),
+                    Commitment.reminder_sent == False,  # noqa: E712
+                )
                 .all()
             )
             for c in rows:
@@ -142,7 +170,8 @@ async def reminder_ticker() -> None:
                                 "type": "REMINDER_FIRED",
                                 "commitment": serialize_commitment(c),
                                 "minutes_until_due": round(delta_min),
-                            }
+                            },
+                            session_id=c.session_id,
                         )
                 except Exception:
                     continue
@@ -177,6 +206,39 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def session_scope_middleware(request: Request, call_next):
+    raw_sid = request.headers.get("x-pakka-session") or request.query_params.get("session_id")
+    sid = sanitize_session_id(raw_sid)
+    token = current_session_id.set(sid)
+    try:
+        response = await call_next(request)
+        response.headers["X-Pakka-Session"] = sid
+        return response
+    finally:
+        current_session_id.reset(token)
+
+
+@app.get("/api/session/info")
+def session_info(db: Session = Depends(get_db)):
+    sid = get_current_session_id()
+    return {
+        "session_id": sid,
+        "commitments": db.query(Commitment).count(),
+        "utterances": db.query(UtteranceLog).count(),
+        "notes": db.query(Note).count(),
+        "active_ws_sessions": len(ws_manager.active_session_ids()),
+    }
+
+
+@app.post("/api/session/reset")
+async def session_reset(db: Session = Depends(get_db)):
+    sid = get_current_session_id()
+    result = reset_session_data(db, sid)
+    await ws_manager.broadcast({"type": "INGEST_UPDATE", "data": {"source": "session_reset"}}, session_id=sid)
+    return result
 
 
 @app.get("/api/health")
@@ -633,9 +695,7 @@ def generate_debrief(payload: DebriefRequest, db: Session = Depends(get_db)):
 @app.post("/api/demo/replay")
 async def demo_replay(payload: DemoReplayRequest, db: Session = Depends(get_db)):
     if payload.reset_first:
-        db.query(Commitment).delete()
-        db.query(UtteranceLog).delete()
-        db.commit()
+        reset_session_data(db, get_current_session_id())
 
     results = []
     for scenario in DEMO_SCENARIOS:
@@ -740,6 +800,8 @@ async def websocket_voice_agent(ws: WebSocket, commitment_id: str):
     otherwise responds with `sarvam-105b-conversations` + Bulbul TTS turns.
     """
     await ws.accept()
+    sid = sanitize_session_id(ws.query_params.get("session_id"))
+    token = current_session_id.set(sid)
     db = SessionLocal()
     try:
         c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
@@ -797,15 +859,16 @@ async def websocket_voice_agent(ws: WebSocket, commitment_id: str):
         pass
     finally:
         db.close()
+        current_session_id.reset(token)
 
 
 @app.websocket("/ws/events")
 async def websocket_events(ws: WebSocket):
-    await ws_manager.connect(ws)
+    sid = await ws_manager.connect(ws, ws.query_params.get("session_id") or "default")
     try:
         while True:
             await ws.receive_text()
     except WebSocketDisconnect:
-        ws_manager.disconnect(ws)
+        ws_manager.disconnect(ws, sid)
     except Exception:
-        ws_manager.disconnect(ws)
+        ws_manager.disconnect(ws, sid)

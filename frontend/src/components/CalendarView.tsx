@@ -14,7 +14,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { API_BASE } from '../api'
+import { API_BASE, getSessionId } from '../api'
 import type { Commitment, LanguageInfo } from '../types'
 
 interface Props {
@@ -636,7 +636,7 @@ export function CalendarView({
                 )}
                 {inspectItem.ics_payload && (
                   <a
-                    href={`${API_BASE}/api/commitments/${inspectItem.id}/ics`}
+                    href={`${API_BASE}/api/commitments/${inspectItem.id}/ics?session_id=${encodeURIComponent(getSessionId())}`}
                     download={`pakka-${inspectItem.id}.ics`}
                     className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-2 text-xs font-medium text-[#52525B]"
                   >

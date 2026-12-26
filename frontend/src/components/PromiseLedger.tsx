@@ -19,7 +19,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { useState } from 'react'
-import { API_BASE, api } from '../api'
+import { API_BASE, api, getSessionId } from '../api'
 import type { Commitment, LanguageInfo, ResearchPack } from '../types'
 
 type TabKey = 'outbound' | 'inbound' | 'soft_maybe'
@@ -343,7 +343,7 @@ export function PromiseLedger({
                       )}
                       {c.ics_payload && (
                         <a
-                          href={`${API_BASE}/api/commitments/${c.id}/ics`}
+                          href={`${API_BASE}/api/commitments/${c.id}/ics?session_id=${encodeURIComponent(getSessionId())}`}
                           download={`pakka-${c.id}.ics`}
                           className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B] transition hover:text-[#18181B]"
                         >

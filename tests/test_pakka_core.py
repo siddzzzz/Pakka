@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.config import PRISM_THRESHOLDS, SARVAM_PRODUCTS_CATALOG, SUPPORTED_LANGUAGES
-from backend.db import Base, Commitment
+from backend.db import Base, Commitment, Note, current_session_id, init_db, reset_session_data
 from backend.main import app
 from backend.services.action_agent_service import (
     _build_mailto_link,
@@ -317,6 +317,7 @@ class TestMCPProtocol(unittest.TestCase):
 class TestFastAPIOfflineRoutes(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        init_db()
         cls.client = TestClient(app)
 
     def test_health_endpoint(self) -> None:
@@ -345,6 +346,79 @@ class TestFastAPIOfflineRoutes(unittest.TestCase):
         r = self.client.post("/api/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(r.json()["result"]["tools"]), 3)
+
+
+class TestBrowserSessionIsolation(unittest.TestCase):
+    def test_orm_queries_and_reset_are_isolated_per_session(self) -> None:
+        engine, db = _make_memory_db()
+        try:
+            tok_a = current_session_id.set("pk_browser_alpha_001")
+            try:
+                db.add(
+                    Commitment(
+                        id="c_alpha",
+                        title="Alpha secret task",
+                        direction="outbound",
+                        due_iso="2026-12-27T10:00:00+05:30",
+                        status="scheduled",
+                        sincerity_prob=0.9,
+                        created_at="2026-12-26T10:00:00+05:30",
+                    )
+                )
+                db.add(Note(id="n_alpha", title="Alpha note", content="only alpha", created_at="2026-12-26T10:00:00+05:30"))
+                db.commit()
+                self.assertEqual(db.query(Commitment).count(), 1)
+                self.assertEqual(db.query(Note).count(), 1)
+            finally:
+                current_session_id.reset(tok_a)
+
+            tok_b = current_session_id.set("pk_browser_bravo_002")
+            try:
+                # Browser B must see zero rows from Browser A and zero collisions
+                self.assertEqual(db.query(Commitment).count(), 0)
+                self.assertEqual(db.query(Note).count(), 0)
+                self.assertIsNone(_detect_collision(db, "2026-12-27T10:00:00+05:30"))
+
+                db.add(
+                    Commitment(
+                        id="c_bravo",
+                        title="Bravo task",
+                        direction="outbound",
+                        due_iso="2026-12-27T10:00:00+05:30",
+                        status="scheduled",
+                        sincerity_prob=0.9,
+                        created_at="2026-12-26T10:00:00+05:30",
+                    )
+                )
+                db.commit()
+                self.assertEqual(db.query(Commitment).count(), 1)
+                self.assertEqual(db.query(Commitment).first().id, "c_bravo")
+
+                # Resetting Browser B must leave Browser A intact
+                reset_session_data(db, "pk_browser_bravo_002")
+                self.assertEqual(db.query(Commitment).count(), 0)
+            finally:
+                current_session_id.reset(tok_b)
+
+            tok_a2 = current_session_id.set("pk_browser_alpha_001")
+            try:
+                self.assertEqual(db.query(Commitment).count(), 1)
+                self.assertEqual(db.query(Commitment).first().id, "c_alpha")
+            finally:
+                current_session_id.reset(tok_a2)
+        finally:
+            db.close()
+            engine.dispose()
+
+    def test_http_session_header_echo_and_info(self) -> None:
+        init_db()
+        client = TestClient(app)
+        sid = "pk_http_test_session_123"
+        r = client.get("/api/session/info", headers={"X-Pakka-Session": sid})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers.get("X-Pakka-Session"), sid)
+        self.assertEqual(r.json()["session_id"], sid)
+        self.assertEqual(r.json()["commitments"], 0)
 
 
 if __name__ == "__main__":
