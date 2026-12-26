@@ -74,6 +74,7 @@ export interface ResearchPack {
   amount_inr: number | null
   upi_link: string | null
   mailto_link: string
+  prep_doc_markdown?: string | null
   safety_note: string
 }
 

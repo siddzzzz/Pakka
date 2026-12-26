@@ -68,6 +68,9 @@ def _default_portals(text: str) -> List[Dict[str, str]]:
         links.append({"label": "Bharat BillPay (BBPS)", "url": "https://www.bharatbillpay.com/"})
     if "passport" in low:
         links.append({"label": "Passport Seva Portal", "url": "https://www.passportindia.gov.in/"})
+    if "interview" in low or "इंटरव्यू" in low:
+        q = urllib.parse.quote(f"{text[:60]} interview questions")
+        links.append({"label": "Interview Prep Search", "url": f"https://www.google.com/search?q={q}"})
     if any(k in low for k in ("train", "irctc", "ticket")):
         links.append({"label": "IRCTC Official", "url": "https://www.irctc.co.in/"})
     if any(k in low for k in ("tax", "itr", "pan", "gst")):
@@ -92,29 +95,48 @@ def research_and_prepare_task(
     safe mailto link, and a pre-filled `upi://pay` deep link (never auto-pays!).
     """
     combined = f"{title} {counterparty or ''} {draft_text or ''}"
+    is_interview = any(k in combined.lower() for k in ("interview", "इंटरव्यू", "hr round", "technical round", "mock interview"))
     detected_amount = _detect_amount_inr(combined)
 
     t0 = time.perf_counter()
     parsed: Dict[str, Any] = {}
+    prep_doc_markdown: str | None = None
     try:
         client = get_sarvam_client()
+        if is_interview:
+            sys_prompt = (
+                "You are Pakka's Research & Action Prep Agent. This task is a JOB INTERVIEW. "
+                "Generate a crisp, genuinely useful interview prep brief tailored to the exact company and role mentioned. "
+                "Return STRICT JSON ONLY with keys:\n"
+                '- category: "interview_prep"\n'
+                "- summary: 1-2 crisp sentences about the company/role focus\n"
+                "- checklist: array of exactly 3 short prep steps (step 1 under 2 minutes)\n"
+                "- docs_needed: array of 2-3 items (e.g. 'Updated Resume PDF', 'Project demos', 'Pen & paper')\n"
+                "- amount_inr: null\n"
+                "- prep_doc_markdown: clean structured markdown prep guide containing: "
+                "## Likely Technical / Role Questions (5 items with 1-line hints), "
+                "## Behavioral / STAR Prompts (3 items), and "
+                "## Smart Questions to Ask Them (2 items)."
+            )
+            max_toks = 950
+        else:
+            sys_prompt = (
+                "You are Pakka's Research & Action Prep Agent for everyday tasks in India. "
+                "Given a task, prepare the user so they can finish it in 2 minutes. "
+                "Never claim to have paid money or sent messages automatically. "
+                "Return STRICT JSON ONLY with keys:\n"
+                '- category: "bill_payment"|"travel"|"govt_admin"|"work"|"message"|"errand"\n'
+                "- summary: 1-2 crisp practical sentences\n"
+                "- checklist: array of exactly 3 short steps (step 1 takes under 2 minutes)\n"
+                "- docs_needed: array of 1-3 short items to keep ready (e.g. 'Consumer ID', 'Invoice PDF')\n"
+                "- amount_inr: number if an INR payment amount is mentioned, else null"
+            )
+            max_toks = 450
+
         resp = client.chat.completions(
             model=settings.sarvam_llm_model,
             messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are Pakka's Research & Action Prep Agent for everyday tasks in India. "
-                        "Given a task, prepare the user so they can finish it in 2 minutes. "
-                        "Never claim to have paid money or sent messages automatically. "
-                        "Return STRICT JSON ONLY with keys:\n"
-                        '- category: "bill_payment"|"travel"|"govt_admin"|"work"|"message"|"errand"\n'
-                        "- summary: 1-2 crisp practical sentences\n"
-                        "- checklist: array of exactly 3 short steps (step 1 takes under 2 minutes)\n"
-                        "- docs_needed: array of 1-3 short items to keep ready (e.g. 'Consumer ID', 'Invoice PDF')\n"
-                        "- amount_inr: number if an INR payment amount is mentioned, else null"
-                    ),
-                },
+                {"role": "system", "content": sys_prompt},
                 {
                     "role": "user",
                     "content": (
@@ -125,12 +147,14 @@ def research_and_prepare_task(
                     ),
                 },
             ],
-            temperature=0.2,
-            max_tokens=450,
+            temperature=0.25,
+            max_tokens=max_toks,
         )
         parsed = _parse_json_safely(resp.choices[0].message.content or "{}")
+        if is_interview and isinstance(parsed.get("prep_doc_markdown"), str) and parsed["prep_doc_markdown"].strip():
+            prep_doc_markdown = parsed["prep_doc_markdown"].strip()
         latency = int((time.perf_counter() - t0) * 1000)
-        log_telemetry("cowork", f"research-agent/{settings.sarvam_llm_model}", "research_and_prep", latency, "ok", title[:60])
+        log_telemetry("cowork", f"research-agent/{settings.sarvam_llm_model}", "interview_prep" if is_interview else "research_and_prep", latency, "ok", title[:60])
     except Exception as exc:
         log_telemetry("cowork", "research-agent/fallback", "research_and_prep", int((time.perf_counter() - t0) * 1000), "fallback", str(exc))
 
@@ -159,7 +183,7 @@ def research_and_prepare_task(
     )
 
     return {
-        "category": str(parsed.get("category") or ("bill_payment" if amount_inr else "work")),
+        "category": str(parsed.get("category") or ("interview_prep" if is_interview else ("bill_payment" if amount_inr else "work"))),
         "summary": summary,
         "checklist": [str(s) for s in checklist[:3]],
         "docs_needed": [str(d) for d in docs_needed[:4]],
@@ -167,5 +191,6 @@ def research_and_prepare_task(
         "amount_inr": amount_inr,
         "upi_link": upi_link,
         "mailto_link": mailto_link,
-        "safety_note": "Approval required — Pakka never auto-pays or auto-sends without your tap.",
+        "prep_doc_markdown": prep_doc_markdown,
+        "safety_note": "Approval required — Pakka prepares the groundwork, you still show up and execute.",
     }

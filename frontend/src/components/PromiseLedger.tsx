@@ -421,6 +421,33 @@ export function PromiseLedger({
                               ))}
                             </div>
                           )}
+                          {rp.prep_doc_markdown && (
+                            <div className="space-y-2 border-t border-[#F0EDE8] pt-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                                  Interview Prep Brief
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const blob = new Blob([rp.prep_doc_markdown || ''], { type: 'text/markdown' })
+                                    const url = URL.createObjectURL(blob)
+                                    const a = document.createElement('a')
+                                    a.href = url
+                                    a.download = `pakka-prep-${c.id}.md`
+                                    a.click()
+                                    URL.revokeObjectURL(url)
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700"
+                                >
+                                  <Download className="h-3 w-3" /> Download .md
+                                </button>
+                              </div>
+                              <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#EAE7E1] bg-[#FAF9F6] p-3 font-sans text-xs leading-relaxed text-[#27272A]">
+                                {rp.prep_doc_markdown}
+                              </pre>
+                            </div>
+                          )}
                           <div className="flex flex-wrap items-center gap-1.5 pt-1">
                             {rp.upi_link && (
                               <a
