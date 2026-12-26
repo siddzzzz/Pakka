@@ -26,6 +26,8 @@ interface Props {
   onTranslate: (id: string, lang: string) => void
   onOpenCircuitBreaker: (c: Commitment) => void
   onVerify: (c: Commitment) => void
+  onResolveConflict?: (id: string) => Promise<void>
+  resolvingId?: string | null
 }
 
 const START_HOUR = 7 // 7:00 AM IST
@@ -159,6 +161,8 @@ export function CalendarView({
   onTranslate,
   onOpenCircuitBreaker,
   onVerify,
+  onResolveConflict,
+  resolvingId = null,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const todayKey = useMemo(() => getISTDateKey(new Date()), [])
@@ -335,6 +339,21 @@ export function CalendarView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 text-[10px] font-medium text-[#71717A]">
+          {grouped.overlapDays.has(activeDayKey) && onResolveConflict && (() => {
+            const firstOverlap = events.find((e) => e.totalCols > 1 || e.commitment.collision_with_id)
+            if (!firstOverlap) return null
+            const isBusy = resolvingId === firstOverlap.commitment.id
+            return (
+              <button
+                onClick={() => onResolveConflict(firstOverlap.commitment.id)}
+                disabled={isBusy}
+                className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-rose-700 active:scale-95 disabled:opacity-50"
+              >
+                <Sparkles className="h-3 w-3" />
+                {isBusy ? 'Resolving…' : 'Auto-Resolve Overlap'}
+              </button>
+            )
+          })()}
           <span className="inline-flex items-center gap-1">
             <span className="h-2.5 w-1 rounded-full bg-emerald-500" /> You Owe
           </span>
@@ -559,6 +578,19 @@ export function CalendarView({
               )}
 
               <div className="flex flex-wrap items-center gap-1.5">
+                {inspectItem.collision_with_id && onResolveConflict && (
+                  <button
+                    onClick={async () => {
+                      await onResolveConflict(inspectItem.id)
+                      setInspectId(null)
+                    }}
+                    disabled={resolvingId === inspectItem.id}
+                    className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-rose-700 active:scale-95 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {resolvingId === inspectItem.id ? 'Resolving…' : 'Auto-Resolve Overlap'}
+                  </button>
+                )}
                 {inspectItem.status === 'soft_maybe' && onConfirm ? (
                   <button
                     onClick={() => {

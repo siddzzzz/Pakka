@@ -1,4 +1,5 @@
 import type {
+  AssistantReply,
   BenchmarkResult,
   Commitment,
   DebriefResponse,
@@ -100,6 +101,27 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_message, language_code, mark_unlocked }),
+    }),
+
+  askAssistant: (question: string, language_code = 'hi-IN', speak = true) =>
+    req<AssistantReply>('/api/assistant/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, language_code, speak }),
+    }),
+
+  resolveConflict: (id: string, target_language_code = 'hi-IN') =>
+    req<{
+      old_due_iso: string | null
+      new_due_iso: string
+      new_time_label: string
+      reschedule_note: string
+      localized_note: string | null
+      commitment: Commitment
+    }>(`/api/commitments/${id}/resolve-conflict`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_language_code }),
     }),
 
   voiceCloneStatus: () => req<{ configured: boolean; voice_id: string | null }>('/api/voice-clone/status'),

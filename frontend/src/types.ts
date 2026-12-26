@@ -19,7 +19,7 @@ export interface Utterance {
   detected_lang: string
   transcript_text: string
   audio_purged: boolean
-  classification: 'hard' | 'soft' | 'filler' | 'chatter' | 'none'
+  classification: 'hard' | 'soft' | 'filler' | 'chatter' | 'question' | 'none'
   prism_scores: PrismScores
 }
 
@@ -57,12 +57,30 @@ export interface LedgerResponse {
   collision_count: number
 }
 
+export interface FreeSlot {
+  date: string
+  start_min: number
+  end_min: number
+  start_iso: string
+  label: string
+}
+
+export interface AssistantReply {
+  question: string
+  answer: string
+  today_free_slots: FreeSlot[]
+  tomorrow_free_slots: FreeSlot[]
+  audio_base64: string | null
+  audio_format: string
+}
+
 export interface IngestResponse {
   utterance: Utterance
   commitments: Commitment[]
   audio_purged: boolean
   bytes_saved: number
   events_emitted: Array<Record<string, unknown>>
+  assistant_reply?: AssistantReply | null
 }
 
 export interface SarvamProductStatus {

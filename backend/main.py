@@ -32,6 +32,7 @@ from backend.schemas import (
     TranslateRequest,
     VerifyRequest,
 )
+from backend.services.assistant_service import answer_schedule_question, resolve_commitment_conflict
 from backend.services.clone_service import get_active_voice_id, register_cloned_voice, synthesize_cloned_nudge
 from backend.services.cowork_service import generate_first_mile_pack
 from backend.services.demo_service import DEMO_SCENARIOS
@@ -387,6 +388,36 @@ def circuit_breaker_respond(
         db.commit()
         db.refresh(c)
     return {**res, "commitment": serialize_commitment(c), "unlocked": payload.mark_unlocked}
+
+
+@app.post("/api/assistant/ask")
+def assistant_ask(payload: Dict[str, Any], db: Session = Depends(get_db)):
+    question = str(payload.get("question") or "").strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question is required")
+    lang = str(payload.get("language_code") or "hi-IN")
+    speak = bool(payload.get("speak", True))
+    return answer_schedule_question(db, question, language_code=lang, speak=speak)
+
+
+@app.post("/api/commitments/{commitment_id}/resolve-conflict")
+async def resolve_conflict(commitment_id: str, payload: Dict[str, Any] | None = None, db: Session = Depends(get_db)):
+    target_lang = str((payload or {}).get("target_language_code") or "hi-IN")
+    try:
+        res = resolve_commitment_conflict(db, commitment_id, target_language_code=target_lang)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    serialized = serialize_commitment(res["commitment"])
+    await ws_manager.broadcast({"type": "RESCHEDULED", "commitment": serialized})
+    return {
+        "old_due_iso": res["old_due_iso"],
+        "new_due_iso": res["new_due_iso"],
+        "new_time_label": res["new_time_label"],
+        "reschedule_note": res["reschedule_note"],
+        "localized_note": res["localized_note"],
+        "free_slots_considered": res["free_slots_considered"],
+        "commitment": serialized,
+    }
 
 
 @app.get("/api/voice-clone/status")

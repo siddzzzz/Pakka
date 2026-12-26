@@ -1,6 +1,6 @@
-import { ArrowUp, Loader2, Mic, Paperclip, Pause, Play, ShieldCheck, Square } from 'lucide-react'
+import { ArrowUp, Loader2, Mic, Paperclip, Pause, Play, ShieldCheck, Square, Volume2, X } from 'lucide-react'
 import { useRef, useState } from 'react'
-import type { MicState } from '../types'
+import type { AssistantReply, MicState } from '../types'
 
 interface Props {
   micState: MicState
@@ -12,9 +12,13 @@ interface Props {
   busy: boolean
   sttMode: 'dictate' | 'saaras'
   onToggleSttMode: () => void
+  assistantReply?: AssistantReply | null
+  onDismissReply?: () => void
+  onSpeakReply?: (question: string) => void
 }
 
 const QUICK_CHIPS = [
+  { label: 'Free time?', text: 'Kal mera kaunsa time free hai?' },
   { label: 'Casual chat', text: 'Yaar aaj Bangalore mein traffic bahut tha, chai peete hain.' },
   { label: 'Polite filler', text: 'Haan yaar pakka, kabhi milte hain jaldi.' },
   { label: 'Mid-chat promise', text: 'Match mast tha yaar, waise kal subah 10 baje electricity bill bharna hai, dinner mein kya khayein?' },
@@ -30,6 +34,9 @@ export function AmbientCapture({
   busy,
   sttMode,
   onToggleSttMode,
+  assistantReply,
+  onDismissReply,
+  onSpeakReply,
 }: Props) {
   const [text, setText] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
@@ -190,6 +197,57 @@ export function AmbientCapture({
           </button>
         ))}
       </div>
+
+      {/* Personal Assistant Reply Card */}
+      {assistantReply && (
+        <div className="animate-slide-up mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                Pakka Assistant
+              </div>
+              <p className="mt-1 text-sm font-medium leading-relaxed text-[#18181B]">
+                {assistantReply.answer}
+              </p>
+              {assistantReply.tomorrow_free_slots.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-semibold text-emerald-700">Free tomorrow:</span>
+                  {assistantReply.tomorrow_free_slots.slice(0, 3).map((s) => (
+                    <span
+                      key={s.start_iso}
+                      className="rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 font-mono text-[10px] font-medium text-emerald-900"
+                    >
+                      {s.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {onSpeakReply && (
+                <button
+                  type="button"
+                  onClick={() => onSpeakReply(assistantReply.question)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-emerald-700 shadow-sm transition hover:bg-emerald-100 active:scale-90"
+                  title="Speak answer via Bulbul"
+                >
+                  <Volume2 className="h-4 w-4" />
+                </button>
+              )}
+              {onDismissReply && (
+                <button
+                  type="button"
+                  onClick={onDismissReply}
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-emerald-600/70 hover:bg-emerald-100 hover:text-emerald-900"
+                  aria-label="Dismiss"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   )
 }

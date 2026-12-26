@@ -72,10 +72,17 @@ def extract_commitments(
         "`inbound` = ONLY when someone else promised to send/deliver/visit (e.g. 'Priya will send receipt', 'Tailor coming at 1 PM').\n"
         "7. No duplicate sub-reminders: If one sentence mentions an event plus 'be ready for it' (e.g. 'tailor coming at 1 PM, ready rehna'), "
         "emit ONE consolidated item ('Tailor visit at 1 PM') instead of two identical-time items.\n"
-        "8. Pure chatter: Return `{\"conversation_type\": \"chatter\", \"items\": []}` ONLY if zero sentences have any task, payment, call, visit, reminder, or promise-like filler.\n"
-        "9. IST times (+05:30): aaj/आज=same day, kal/कल=+1 day, parso/परसों=+2 days. Use exact spoken clock times "
+        "8. Schedule question (Assistant mode): If the user is ASKING about their schedule or free time "
+        "(e.g. 'Kal mera kaunsa time free hai?', 'When am I free tomorrow?', 'What do I have today?'), "
+        "return `{\"conversation_type\": \"question\", \"items\": []}`.\n"
+        "9. Conversational reschedule: If the user says they want to move/change an existing task's time "
+        "(e.g. 'yaar kal toh 6 baje yeh hoga, chalo 7 kar lunga', 'move tailor to 3 PM', 'Abhinav ko 4 baje call kar lunga'), "
+        "find the best matching task in `Open commitments`, set `matched_existing_id` to its ID, set `is_reschedule: true`, "
+        "and resolve the NEW IST `due_iso`.\n"
+        "10. Pure chatter: Return `{\"conversation_type\": \"chatter\", \"items\": []}` ONLY if zero sentences have any task, payment, call, visit, reminder, question, or promise-like filler.\n"
+        "11. IST times (+05:30): aaj/आज=same day, kal/कल=+1 day, parso/परसों=+2 days. Use exact spoken clock times "
         "('11 बजे सुबह'->11:00, '6:00 बजे शाम'->18:00, '3 बजे'->15:00).\n\n"
-        "Return STRICT JSON ONLY with keys `conversation_type` ('commitment'|'filler'|'chatter') and `items` (array of objects with keys: "
+        "Return STRICT JSON ONLY with keys `conversation_type` ('commitment'|'filler'|'chatter'|'question') and `items` (array of objects with keys: "
         "`title`, `quote`, `direction` ('outbound'|'inbound'), `counterparty`, `due_iso` (ISO+05:30 or null), "
         "`matched_existing_id` (id or null), `is_update` (bool), `is_reschedule` (bool), `collision_with_id` (id or null))."
     )
@@ -119,7 +126,7 @@ def extract_commitments(
             else:
                 items = []
         conv_type = str(parsed.get("conversation_type") or ("commitment" if items else "chatter")).lower()
-        if conv_type not in ("commitment", "filler", "chatter"):
+        if conv_type not in ("commitment", "filler", "chatter", "question"):
             conv_type = "commitment" if items else "chatter"
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "extract_commitments", latency, "ok", f"{conv_type}: {len(items)} items")

@@ -9,6 +9,7 @@ import { PromiseLedger } from './components/PromiseLedger'
 import { SarvamStackView } from './components/SarvamStackView'
 import { TopControlBar, type WorkspaceTab } from './components/TopControlBar'
 import type {
+  AssistantReply,
   BenchmarkResult,
   Commitment,
   LanguageInfo,
@@ -16,7 +17,7 @@ import type {
   MicState,
   TelemetrySummary,
 } from './types'
-import { encodeWavFromChunks } from './utils/audio'
+import { encodeWavFromChunks, playBase64Audio } from './utils/audio'
 
 const RMS_THRESHOLD = 0.018
 const SPEECH_TRIGGER_MS = 300
@@ -53,6 +54,8 @@ export default function App() {
 
   const [busy, setBusy] = useState(false)
   const [isReplaying, setIsReplaying] = useState(false)
+  const [assistantReply, setAssistantReply] = useState<AssistantReply | null>(null)
+  const [resolvingId, setResolvingId] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; tone: 'emerald' | 'amber' | 'coral' | 'neutral' } | null>(null)
   const [wsConnected, setWsConnected] = useState(false)
 
@@ -132,6 +135,9 @@ export default function App() {
             refreshAll()
           } else if (msg.type === 'COLLISION_DETECTED' && msg.commitment) {
             notify(`Schedule conflict spotted: ${msg.commitment.title}`, 'coral')
+            refreshAll()
+          } else if (msg.type === 'RESCHEDULED' && msg.commitment) {
+            notify(`Rescheduled: ${msg.commitment.title}`, 'emerald')
             refreshAll()
           } else if (msg.type === 'REMINDER_FIRED' && msg.commitment) {
             notify(`Coming up: ${msg.commitment.title}`, 'amber')
@@ -261,14 +267,21 @@ export default function App() {
               .ingestAudio(wavBlob, sttModeRef.current, selectedLangRef.current)
               .then((res) => {
                 const c = res.utterance.classification
-                notify(
-                  c === 'chatter'
-                    ? 'Casual chat ignored · Audio wiped'
-                    : c === 'filler'
-                      ? 'Polite filler filtered · Audio wiped'
-                      : `Caught ${res.commitments.length} item${res.commitments.length === 1 ? '' : 's'} · Audio wiped`,
-                  c === 'hard' ? 'emerald' : c === 'soft' ? 'amber' : 'neutral',
-                )
+                if (res.assistant_reply) {
+                  setAssistantReply(res.assistant_reply)
+                  notify('Answered from your live schedule · Audio wiped', 'emerald')
+                } else {
+                  notify(
+                    c === 'chatter'
+                      ? 'Casual chat ignored · Audio wiped'
+                      : c === 'filler'
+                        ? 'Polite filler filtered · Audio wiped'
+                        : res.events_emitted.some((e) => e.type === 'RESCHEDULED')
+                          ? 'Plan updated & rescheduled · Audio wiped'
+                          : `Caught ${res.commitments.length} item${res.commitments.length === 1 ? '' : 's'} · Audio wiped`,
+                    c === 'hard' ? 'emerald' : c === 'soft' ? 'amber' : 'neutral',
+                  )
+                }
                 refreshAll()
               })
               .catch((err) => notify(`Couldn't process clip: ${err.message}`, 'coral'))
@@ -298,14 +311,22 @@ export default function App() {
     try {
       const res = await api.ingestText(text, selectedLang)
       const c = res.utterance.classification
-      notify(
-        c === 'chatter'
-          ? 'Casual chat ignored — nothing added'
-          : c === 'filler'
-            ? 'Polite filler filtered out'
-            : `Added ${res.commitments.length} item${res.commitments.length === 1 ? '' : 's'}`,
-        c === 'hard' ? 'emerald' : c === 'soft' ? 'amber' : 'neutral',
-      )
+      if (res.assistant_reply) {
+        setAssistantReply(res.assistant_reply)
+        notify('Answered from your schedule', 'emerald')
+      } else {
+        setAssistantReply(null)
+        notify(
+          c === 'chatter'
+            ? 'Casual chat ignored — nothing added'
+            : c === 'filler'
+              ? 'Polite filler filtered out'
+              : res.events_emitted.some((e) => e.type === 'RESCHEDULED')
+                ? 'Moved to the new time & checked overlaps!'
+                : `Added ${res.commitments.length} item${res.commitments.length === 1 ? '' : 's'}`,
+          c === 'hard' ? 'emerald' : c === 'soft' ? 'amber' : 'neutral',
+        )
+      }
       await refreshAll()
     } catch (err) {
       notify(`Something went wrong: ${err instanceof Error ? err.message : 'error'}`, 'coral')
@@ -373,6 +394,29 @@ export default function App() {
       await refreshAll()
     } catch (err) {
       notify(`Translate error: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    }
+  }
+
+  const handleSpeakReply = async (question: string) => {
+    try {
+      const res = await api.askAssistant(question, selectedLang, true)
+      setAssistantReply(res)
+      if (res.audio_base64) playBase64Audio(res.audio_base64, res.audio_format || 'wav')
+    } catch (err) {
+      notify(`Voice reply error: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    }
+  }
+
+  const handleResolveConflict = async (id: string) => {
+    setResolvingId(id)
+    try {
+      const res = await api.resolveConflict(id, selectedLang)
+      notify(`Moved to ${res.new_time_label} & drafted reschedule message!`, 'emerald')
+      await refreshAll()
+    } catch (err) {
+      notify(`Couldn't resolve overlap: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    } finally {
+      setResolvingId(null)
     }
   }
 
@@ -447,6 +491,9 @@ export default function App() {
               busy={busy}
               sttMode={sttMode}
               onToggleSttMode={() => setSttMode((m) => (m === 'dictate' ? 'saaras' : 'dictate'))}
+              assistantReply={assistantReply}
+              onDismissReply={() => setAssistantReply(null)}
+              onSpeakReply={handleSpeakReply}
             />
 
             <PromiseLedger
@@ -478,6 +525,8 @@ export default function App() {
             onTranslate={handleTranslate}
             onOpenCircuitBreaker={(c) => setCircuitTarget(c)}
             onVerify={handleVerify}
+            onResolveConflict={handleResolveConflict}
+            resolvingId={resolvingId}
           />
         )}
 

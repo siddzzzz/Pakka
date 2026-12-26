@@ -8,7 +8,8 @@ from typing import Any, Dict, List
 from sqlalchemy.orm import Session
 
 from backend.db import Commitment, UtteranceLog, now_ist_iso
-from backend.services.cowork_service import generate_first_mile_pack
+from backend.services.assistant_service import answer_schedule_question
+from backend.services.cowork_service import build_calendar_and_wa_links, generate_first_mile_pack
 from backend.services.llm_service import extract_commitments, force_extract_commitments
 from backend.services.prism_service import evaluate_deferral_risk, evaluate_sincerity
 
@@ -130,6 +131,33 @@ def process_utterance(
     created_or_updated: List[Commitment] = []
 
     utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
+    assistant_reply = None
+
+    # Personal Assistant mode: answer schedule / free-time questions directly
+    if conv_type == "question" and not extracted:
+        assistant_reply = answer_schedule_question(db, clean, language_code=detected_lang, speak=False)
+        utt = UtteranceLog(
+            id=utterance_id,
+            timestamp_ist=now_iso,
+            source_type=source_type,
+            stt_engine=stt_engine,
+            detected_lang=detected_lang,
+            transcript_text=clean,
+            audio_purged=audio_purged,
+            classification="question",
+            prism_scores_json=json.dumps({"hard": 0.0, "soft": 0.0, "filler": 0.0}),
+        )
+        db.add(utt)
+        db.commit()
+        db.refresh(utt)
+        return {
+            "utterance": serialize_utterance(utt),
+            "commitments": [],
+            "audio_purged": True,
+            "bytes_saved": 0,
+            "events_emitted": [],
+            "assistant_reply": assistant_reply,
+        }
 
     # Prism sanity check + safety net when 105B returned 0 items
     if not extracted:
@@ -200,24 +228,56 @@ def process_utterance(
                         best_scores = gate["scores"]
                     continue
 
-            # Handle reschedule/deferral on an existing commitment
+            # Handle conversational reschedule on an existing commitment
             if matched_id and is_reschedule:
                 existing = db.query(Commitment).filter(Commitment.id == matched_id).first()
                 if existing:
-                    existing.deferral_count = int(existing.deferral_count or 0) + 1
-                    risk = evaluate_deferral_risk(existing.title, existing.deferral_count, quote)
+                    # Clear old collision partners pointing to this item before moving
+                    old_partners = db.query(Commitment).filter(Commitment.collision_with_id == existing.id).all()
+                    for p in old_partners:
+                        p.collision_with_id = None
+
+                    risk = evaluate_deferral_risk(existing.title, int(existing.deferral_count or 0) + 1, quote)
                     existing.deferral_risk_prob = risk["procrastination_loop"]
+
+                    is_legit_move = bool(due_iso) and (risk["legitimate_reschedule"] >= 0.45 or risk["procrastination_loop"] < 0.65)
                     if due_iso:
                         existing.due_iso = due_iso
-                    existing.collision_with_id = _detect_collision(db, existing.due_iso, exclude_id=existing.id)
-                    if risk["trigger_circuit_breaker"]:
-                        existing.status = "circuit_broken"
+                        links = build_calendar_and_wa_links(
+                            existing.title,
+                            existing.counterparty,
+                            existing.direction,
+                            existing.due_iso,
+                            existing.cowork_draft_text or existing.title,
+                        )
+                        existing.gcal_url = links["gcal_url"]
+                        existing.whatsapp_url = links["whatsapp_url"]
+                        existing.ics_payload = links["ics_payload"]
+
+                    new_col = _detect_collision(db, existing.due_iso, exclude_id=existing.id)
+                    existing.collision_with_id = new_col
+                    if new_col:
+                        col_partner = db.query(Commitment).filter(Commitment.id == new_col).first()
+                        if col_partner and not col_partner.collision_with_id:
+                            col_partner.collision_with_id = existing.id
+
+                    if is_legit_move:
                         events_emitted.append(
                             {
-                                "type": "CIRCUIT_BREAKER_TRIGGERED",
+                                "type": "RESCHEDULED",
                                 "commitment": serialize_commitment(existing),
                             }
                         )
+                    else:
+                        existing.deferral_count = int(existing.deferral_count or 0) + 1
+                        if risk["trigger_circuit_breaker"]:
+                            existing.status = "circuit_broken"
+                            events_emitted.append(
+                                {
+                                    "type": "CIRCUIT_BREAKER_TRIGGERED",
+                                    "commitment": serialize_commitment(existing),
+                                }
+                            )
                     db.commit()
                     db.refresh(existing)
                     created_or_updated.append(existing)
