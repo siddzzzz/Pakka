@@ -32,8 +32,10 @@ from backend.schemas import (
     TranslateRequest,
     VerifyRequest,
 )
+from backend.services.action_agent_service import research_and_prepare_task
 from backend.services.assistant_service import answer_schedule_question, resolve_commitment_conflict
 from backend.services.clone_service import get_active_voice_id, register_cloned_voice, synthesize_cloned_nudge
+from backend.services.email_service import get_email_status, scan_and_schedule_emails
 from backend.services.cowork_service import generate_first_mile_pack
 from backend.services.demo_service import DEMO_SCENARIOS
 from backend.services.doc_service import parse_document_bytes
@@ -418,6 +420,36 @@ async def resolve_conflict(commitment_id: str, payload: Dict[str, Any] | None = 
         "free_slots_considered": res["free_slots_considered"],
         "commitment": serialized,
     }
+
+
+@app.post("/api/commitments/{commitment_id}/research")
+def research_commitment(commitment_id: str, db: Session = Depends(get_db)):
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    return research_and_prepare_task(
+        title=c.title,
+        counterparty=c.counterparty,
+        due_iso=c.due_iso,
+        draft_text=c.cowork_draft_text,
+    )
+
+
+@app.get("/api/email/status")
+def email_status():
+    return get_email_status()
+
+
+@app.post("/api/email/scan")
+async def email_scan(payload: Dict[str, Any] | None = None, db: Session = Depends(get_db)):
+    use_sample = bool((payload or {}).get("use_sample", False))
+    lang = str((payload or {}).get("language_code") or "en-IN")
+    try:
+        res = scan_and_schedule_emails(db, use_sample=use_sample, language_code=lang)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Email scan failed: {exc}") from exc
+    await ws_manager.broadcast({"type": "INGEST_UPDATE", "data": {"source": "email_scan"}})
+    return res
 
 
 @app.get("/api/voice-clone/status")

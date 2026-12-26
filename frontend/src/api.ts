@@ -3,9 +3,12 @@ import type {
   BenchmarkResult,
   Commitment,
   DebriefResponse,
+  EmailScanResult,
+  EmailStatus,
   IngestResponse,
   LanguageInfo,
   LedgerResponse,
+  ResearchPack,
   TelemetrySummary,
 } from './types'
 
@@ -122,6 +125,18 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ target_language_code }),
+    }),
+
+  researchCommitment: (id: string) =>
+    req<ResearchPack>(`/api/commitments/${id}/research`, { method: 'POST' }),
+
+  emailStatus: () => req<EmailStatus>('/api/email/status'),
+
+  scanEmails: (use_sample = false, language_code = 'en-IN') =>
+    req<EmailScanResult>('/api/email/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ use_sample, language_code }),
     }),
 
   voiceCloneStatus: () => req<{ configured: boolean; voice_id: string | null }>('/api/voice-clone/status'),

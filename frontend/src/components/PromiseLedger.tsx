@@ -6,15 +6,21 @@ import {
   Clock,
   Copy,
   Download,
+  ExternalLink,
   Languages,
+  Loader2,
+  Mail,
   MessageCircle,
   RotateCcw,
+  Search,
   Sparkles,
   User,
+  Wallet,
   Zap,
 } from 'lucide-react'
 import { useState } from 'react'
-import type { Commitment, LanguageInfo } from '../types'
+import { api } from '../api'
+import type { Commitment, LanguageInfo, ResearchPack } from '../types'
 
 type TabKey = 'outbound' | 'inbound' | 'soft_maybe'
 
@@ -71,6 +77,18 @@ export function PromiseLedger({
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [cardLang, setCardLang] = useState<Record<string, string>>({})
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [researchPacks, setResearchPacks] = useState<Record<string, ResearchPack>>({})
+  const [researchingId, setResearchingId] = useState<string | null>(null)
+
+  async function handleResearch(id: string) {
+    setResearchingId(id)
+    try {
+      const pack = await api.researchCommitment(id)
+      setResearchPacks((prev) => ({ ...prev, [id]: pack }))
+    } finally {
+      setResearchingId(null)
+    }
+  }
 
   const items = tab === 'outbound' ? outbound : tab === 'inbound' ? inbound : softMaybe
 
@@ -334,6 +352,19 @@ export function PromiseLedger({
                         </>
                       )}
                       <button
+                        onClick={() => handleResearch(c.id)}
+                        disabled={researchingId === c.id}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#18181B] px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-zinc-800 active:scale-95 disabled:opacity-50"
+                        title="Research official portals, checklist & safe UPI link"
+                      >
+                        {researchingId === c.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Search className="h-3.5 w-3.5" />
+                        )}
+                        {researchingId === c.id ? 'Prepping…' : 'Research & Prep'}
+                      </button>
+                      <button
                         onClick={() => onVerify(c)}
                         className="ml-auto inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#71717A] transition hover:text-[#18181B]"
                         title="Double-check with multiple AI models"
@@ -341,6 +372,71 @@ export function PromiseLedger({
                         <Sparkles className="h-3 w-3" /> Check
                       </button>
                     </div>
+
+                    {/* Research & Action Pack Card */}
+                    {researchPacks[c.id] && (() => {
+                      const rp = researchPacks[c.id]
+                      return (
+                        <div className="animate-slide-up space-y-2.5 rounded-2xl border border-[#EAE7E1] bg-white p-3.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#18181B]">
+                              Action Pack · {rp.category.replace('_', ' ')}
+                            </span>
+                            {rp.amount_inr && (
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-700">
+                                ₹{rp.amount_inr.toLocaleString('en-IN')}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs leading-relaxed text-[#52525B]">{rp.summary}</p>
+                          <ol className="list-decimal space-y-1 pl-4 text-xs text-[#27272A]">
+                            {rp.checklist.map((step, i) => (
+                              <li key={i}>{step}</li>
+                            ))}
+                          </ol>
+                          {rp.docs_needed.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {rp.docs_needed.map((d) => (
+                                <span
+                                  key={d}
+                                  className="rounded-full bg-[#FAF9F6] px-2 py-0.5 text-[10px] font-medium text-[#52525B]"
+                                >
+                                  Keep ready: {d}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            {rp.upi_link && (
+                              <a
+                                href={rp.upi_link}
+                                className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                              >
+                                <Wallet className="h-3.5 w-3.5" /> Approve &amp; Pay (UPI)
+                              </a>
+                            )}
+                            {rp.links.map((lk) => (
+                              <a
+                                key={lk.url}
+                                href={lk.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-1.5 text-[11px] font-semibold text-[#18181B] hover:bg-zinc-100"
+                              >
+                                <ExternalLink className="h-3 w-3" /> {lk.label}
+                              </a>
+                            ))}
+                            <a
+                              href={rp.mailto_link}
+                              className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B]"
+                            >
+                              <Mail className="h-3 w-3" /> Email
+                            </a>
+                          </div>
+                          <p className="text-[10px] text-[#A1A1AA]">{rp.safety_note}</p>
+                        </div>
+                      )
+                    })()}
                   </div>
                 )}
               </article>

@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     sarvam_voice_agent_workspace_id: str = Field(default="", alias="SARVAM_VOICE_AGENT_WORKSPACE_ID")
     sarvam_cloned_voice_id: str = Field(default="", alias="SARVAM_CLONED_VOICE_ID")
 
+    gmail_imap_host: str = Field(default="imap.gmail.com", alias="GMAIL_IMAP_HOST")
+    gmail_imap_user: str = Field(default="", alias="GMAIL_IMAP_USER")
+    gmail_imap_app_password: str = Field(default="", alias="GMAIL_IMAP_APP_PASSWORD")
+    gmail_max_scan: int = Field(default=8, alias="GMAIL_MAX_SCAN")
+
     @property
     def cors_origins_list(self) -> List[str]:
         return [o.strip() for o in self.pakka_cors_origins.split(",") if o.strip()]

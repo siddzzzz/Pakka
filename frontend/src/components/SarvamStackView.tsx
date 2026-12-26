@@ -1,7 +1,7 @@
-import { CheckCircle2, ChevronDown, Loader2, Mic, Play, RefreshCw, Square, Volume2 } from 'lucide-react'
+import { CheckCircle2, ChevronDown, Loader2, Mail, Mic, Play, RefreshCw, Square, Volume2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import type { DebriefResponse, LanguageInfo, TelemetrySummary } from '../types'
+import type { DebriefResponse, EmailScanResult, EmailStatus, LanguageInfo, TelemetrySummary } from '../types'
 import { encodeWavFromChunks, playBase64Audio } from '../utils/audio'
 
 interface Props {
@@ -28,6 +28,12 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
   const [cloneMsg, setCloneMsg] = useState<string | null>(null)
   const [cloneErr, setCloneErr] = useState<string | null>(null)
 
+  // Gmail / Sample Inbox auto-schedule state
+  const [emailStatus, setEmailStatus] = useState<EmailStatus | null>(null)
+  const [scanningEmail, setScanningEmail] = useState(false)
+  const [scanResult, setScanResult] = useState<EmailScanResult | null>(null)
+  const [scanErr, setScanErr] = useState<string | null>(null)
+
   const streamRef = useRef<MediaStream | null>(null)
   const ctxRef = useRef<AudioContext | null>(null)
   const procRef = useRef<ScriptProcessorNode | null>(null)
@@ -44,7 +50,25 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
         if (res.configured) setUseClone(true)
       })
       .catch(() => {})
+    api
+      .emailStatus()
+      .then((res) => setEmailStatus(res))
+      .catch(() => {})
   }, [])
+
+  async function handleScanInbox(useSample: boolean) {
+    setScanningEmail(true)
+    setScanErr(null)
+    try {
+      const res = await api.scanEmails(useSample, lang)
+      setScanResult(res)
+      onRefresh()
+    } catch (err) {
+      setScanErr(err instanceof Error ? err.message : 'Email scan failed')
+    } finally {
+      setScanningEmail(false)
+    }
+  }
 
   const stopRecording = async (shouldUpload: boolean) => {
     if (timerRef.current) {
@@ -277,7 +301,91 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
         {cloneErr && <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{cloneErr}</div>}
       </section>
 
-      {/* Card 3: Under the Hood (Sarvam AI Stack) */}
+      {/* Card 3: Inbox Auto-Schedule (Read-only Gmail IMAP or Sample Inbox) */}
+      <section className="animate-slide-up rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold text-[#18181B]">
+                <Mail className="h-3.5 w-3.5" /> Inbox Auto-Schedule
+              </div>
+              {emailStatus?.configured && (
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  Gmail connected ({emailStatus.user_hint})
+                </span>
+              )}
+            </div>
+            <h2 className="mt-2 text-base font-bold tracking-tight text-[#18181B]">Scan Emails for Deadlines</h2>
+            <p className="mt-0.5 text-xs text-[#71717A]">
+              Read-only scan ignores promo newsletters and auto-schedules real bills &amp; deadlines straight onto your
+              calendar. Add <code className="rounded bg-[#FAF9F6] px-1">GMAIL_IMAP_USER</code> &amp;{' '}
+              <code className="rounded bg-[#FAF9F6] px-1">GMAIL_IMAP_APP_PASSWORD</code> in <code>.env</code> for
+              your live Gmail.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {emailStatus?.configured && (
+            <button
+              onClick={() => handleScanInbox(false)}
+              disabled={scanningEmail}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#18181B] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-zinc-800 disabled:opacity-50"
+            >
+              {scanningEmail ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
+              Scan Live Gmail
+            </button>
+          )}
+          <button
+            onClick={() => handleScanInbox(true)}
+            disabled={scanningEmail}
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition active:scale-95 disabled:opacity-50 ${
+              emailStatus?.configured
+                ? 'border border-[#EAE7E1] bg-white text-[#18181B] hover:bg-[#FAF9F6]'
+                : 'bg-[#18181B] text-white shadow-sm hover:bg-zinc-800'
+            }`}
+          >
+            {scanningEmail ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
+            {scanningEmail ? 'Scanning…' : 'Scan Sample Inbox'}
+          </button>
+        </div>
+
+        {scanErr && <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{scanErr}</div>}
+
+        {scanResult && (
+          <div className="mt-4 space-y-2 border-t border-[#F0EDE8] pt-3">
+            <div className="text-xs font-semibold text-[#18181B]">
+              Scanned {scanResult.emails_scanned} emails ·{' '}
+              <span className="text-emerald-700">{scanResult.scheduled_count} scheduled</span> ·{' '}
+              <span className="text-[#71717A]">{scanResult.ignored_count} ignored</span>
+            </div>
+            <div className="space-y-1.5">
+              {scanResult.items.map((it, i) => (
+                <div
+                  key={i}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-[#18181B]">{it.subject}</div>
+                    {it.commitments.length > 0 && (
+                      <div className="truncate text-[11px] text-emerald-700">→ {it.commitments.join(', ')}</div>
+                    )}
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      it.outcome === 'scheduled' ? 'bg-emerald-100 text-emerald-700' : 'bg-zinc-200 text-zinc-600'
+                    }`}
+                  >
+                    {it.outcome === 'scheduled' ? 'Scheduled' : 'Ignored'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Card 4: Under the Hood (Sarvam AI Stack) */}
       <section className="overflow-hidden rounded-3xl border border-[#EAE7E1] bg-white shadow-soft">
         <div className="flex items-center justify-between gap-3 px-5 py-4">
           <button onClick={() => setShowTech((v) => !v)} className="flex flex-1 items-center justify-between text-left">

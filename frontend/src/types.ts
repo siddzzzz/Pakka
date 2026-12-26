@@ -65,6 +65,37 @@ export interface FreeSlot {
   label: string
 }
 
+export interface ResearchPack {
+  category: string
+  summary: string
+  checklist: string[]
+  docs_needed: string[]
+  links: Array<{ label: string; url: string }>
+  amount_inr: number | null
+  upi_link: string | null
+  mailto_link: string
+  safety_note: string
+}
+
+export interface EmailStatus {
+  configured: boolean
+  host: string
+  user_hint: string | null
+}
+
+export interface EmailScanResult {
+  mode: string
+  emails_scanned: number
+  scheduled_count: number
+  ignored_count: number
+  items: Array<{
+    subject: string
+    sender: string
+    outcome: 'scheduled' | 'ignored'
+    commitments: string[]
+  }>
+}
+
 export interface AssistantReply {
   question: string
   answer: string

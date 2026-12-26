@@ -85,6 +85,7 @@ def process_utterance(
     stt_engine: str = "text",
     detected_lang: str = "hi-IN",
     audio_purged: bool = True,
+    use_recent_context: bool = True,
 ) -> Dict[str, Any]:
     """
     Core Pakka pipeline:
@@ -107,16 +108,17 @@ def process_utterance(
     )
     open_dicts = [serialize_commitment(c) for c in open_rows]
 
-    # Pull previous utterance from the last 45s to stitch split 25s speech chunks cleanly
+    # Pull previous utterance from the last 60s to stitch split 25s speech chunks cleanly (skip for isolated emails/docs)
     recent_context = ""
-    last_utt = db.query(UtteranceLog).order_by(UtteranceLog.timestamp_ist.desc()).first()
-    if last_utt:
-        try:
-            age_sec = (datetime.fromisoformat(now_iso) - datetime.fromisoformat(last_utt.timestamp_ist)).total_seconds()
-            if 0 <= age_sec <= 60:
-                recent_context = (last_utt.transcript_text or "")[-300:]
-        except Exception:
-            pass
+    if use_recent_context:
+        last_utt = db.query(UtteranceLog).order_by(UtteranceLog.timestamp_ist.desc()).first()
+        if last_utt:
+            try:
+                age_sec = (datetime.fromisoformat(now_iso) - datetime.fromisoformat(last_utt.timestamp_ist)).total_seconds()
+                if 0 <= age_sec <= 60:
+                    recent_context = (last_utt.transcript_text or "")[-300:]
+            except Exception:
+                pass
 
     extraction = extract_commitments(clean, now_iso, open_dicts, recent_context=recent_context)
     if isinstance(extraction, dict):
