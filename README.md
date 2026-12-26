@@ -1,227 +1,202 @@
-# Pakka
+<p align="center">
+  <img src="docs/logo.svg" width="88" alt="Pakka logo — quiet ambient listening ring with a locked checkmark" />
+</p>
 
-**A quiet, privacy-first ambient commitment agent for Indian conversations.**
-Built solo for the **Sarvam AI Year-End Hackathon** — Track 05 (*Stop Procrastinating*).
+<h1 align="center">Pakka</h1>
 
-Pakka listens passively in the background without ever saving your audio to disk, ignores casual chatter and Indian polite filler (*"haan yaar, pakka milte hain"*), pulls real deadlines out of long Hinglish or regional speeches, schedules them onto a visual overlap calendar, drafts ready-to-send follow-ups, and nudges you with a 60-second reset when you try to postpone the same task twice.
+<p align="center"><b>Keep the promises that matter. Drop the rest.</b></p>
+
+<p align="center">
+  A privacy-first ambient commitment agent for Indian Hinglish &amp; regional conversations.<br/>
+  Built solo end-to-end on all <b>11 Sarvam AI products</b> for the <b>Stop Procrastinating</b> track (Resolution 05).
+</p>
+
+<p align="center">
+  <a href="#try-it-in-60-seconds"><b>Try it in 60 seconds</b></a> ·
+  <a href="#how-sarvam-is-used">How Sarvam is used</a> ·
+  <a href="#live-benchmark-sarvam-prism-vs-token-factory">Benchmarks</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#deploy-your-own">Deploy</a>
+</p>
+
+<p align="center">
+  <img alt="Sarvam Products" src="https://img.shields.io/badge/Sarvam_AI-11%2F11_products-10B981" />
+  <img alt="Indian Languages" src="https://img.shields.io/badge/Indian_Languages-10_%2B_English-18181B" />
+  <img alt="Prism Speedup" src="https://img.shields.io/badge/Sarvam_Prism-9.95x_faster-10B981" />
+  <img alt="Audio Privacy" src="https://img.shields.io/badge/Audio_Saved-0_bytes_(RAM_only)-18181B" />
+  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-25_passing-10B981" />
+  <img alt="MCP Ready" src="https://img.shields.io/badge/Cowork_MCP-enabled-18181B" />
+</p>
+
+> Pakka removes starting friction without making you passive — it prepares drafts, calendars, research packs, and safe `upi://pay` intents, and **never** auto-sends messages or moves money without your tap.
 
 ---
+
+## The Problem
+
+Half of what people say in an Indian day isn't actually a promise (*"haan yaar, kal pakka milte hain"*, *"done boss, dekh lenge"*). The other half — real deadlines buried inside casual Hinglish calls, PDF notices, and emails — gets forgotten by evening.
+
+Existing to-do apps fail twice: they force manual typing, and when you fall behind, they politely let you hit **Snooze** forever.
 
 ## Philosophy: Coach, Don't Make People Lazy
 
-Most AI agents aim to do *everything* for you — which quietly makes people more passive and procrastinate even more. **Pakka is deliberately built the opposite way:**
-
-- **Remove starting friction, keep human ownership:** Pakka handles capture, filtering, scheduling, research, and first-mile drafts — **you** still approve every payment (`upi://pay`), send every message, and take the final action.
-- **No delays on non-negotiables:** Important commitments like **tuition, classes, exams, interviews, doctor visits, deadlines, and bills** cannot be delayed — trying to push them off immediately opens a **60-Second Reset** to get you moving.
-- **Speak up on overlaps:** When you accidentally double-book yourself (e.g., two things at `11:00 AM`), Pakka **tells you directly out loud** (*"Arre! 11:00 AM pe yeh dono overlap kar rahe hain"*) and offers a 1-tap slot fix.
-- **Supportive nudges, never spam:** Pure casual chat and polite filler are quietly ignored so only meaningful promises ask for your attention.
+- **Remove starting friction, keep human ownership:** Pakka handles ambient capture, filler filtering, IST scheduling, research prep, and first-mile drafts — **you** approve every payment (`upi://pay`), send every message, and take the final action.
+- **No delays on non-negotiables:** Important commitments like **tuition, classes, exams, interviews, doctor visits, deadlines, and bills** are locked with a **`No delay`** rule — trying to push them off immediately opens a **60-Second Reset**.
+- **Speak up on overlaps:** Double-book yourself at `10:00 AM`? Pakka tells you directly out loud via **Bulbul** (*"Arre! 10:00 AM pe yeh dono overlap kar rahe hain"*) and offers a 1-tap slot fix.
+- **Ask when unclear:** Say *"Kal report submit karna hai"* without a time and Pakka actively asks out loud when it's due.
 
 ---
 
-## Key Features
+## What Pakka Catches
 
-- **Privacy-First Ambient Listening (0 Bytes Saved):** Client-side Voice Activity Detection keeps silence local in the browser with a 1.5s pre-speech RAM buffer and pause-aware chunking. On the backend, audio lives strictly in `io.BytesIO` and is zeroed, truncated, and deleted in a `finally:` block right after transcription.
-- **Smart Hinglish Filtering (`Sarvam 105B` + `Sarvam Prism`):** Pure small talk is ignored, polite filler is dropped, and real commitments buried mid-conversation are extracted with exact IST timestamps and calibrated sincerity probabilities.
-- **Bilateral Promise Ledger:** Separates **You Owe (Outbound)**, **Owed to You (Inbound)**, and **Maybe** (borderline promises that won't clutter your calendar).
-- **MS Teams–Style Visual Overlap Calendar:** 7-day IST hourly grid (`7 AM – 11 PM`) with a live current-time line, an All-Day strip, side-by-side column packing for overlapping commitments, and tap-to-inspect drafts.
-- **First-Mile Action Packs (`Cowork` + `Mayura`):** Every locked task gets a ready-to-send WhatsApp/email draft, 3-step micro-checklist, Google Calendar link, `.ics` download, and 1-tap translation across **10 Indian languages + English**.
-- **60-Second Circuit Breaker (`Voice Agents`):** Deferring a task twice blocks rescheduling and launches a focused 60-second spoken reset to break inertia.
-- **9 PM Spoken Debrief & Future-You Voice Clone (`Bulbul` + `Content Studio`):** Play a 30-second nightly summary of what's locked, owed to you, and filtered out — optionally spoken in your own voice from a 10-second sample.
-- **Multi-Model Verification & Speed Race (`Token Factory`):** Double-check any commitment across open-weight models (`Qwen`, `Gemma`, `DeepSeek`) or race **Sarvam Prism** live against Token Factory right inside **Insights**.
-- **Real Managed Agent (`Cowork`):** Standalone deployable `sarvam-managed-agents` agent (`cowork/pakka_agent.py` & `POST /api/cowork/run`) equipped with `@function_tool` helpers (`format_first_mile_calendar_pack`, `create_safe_upi_intent`).
-- **Real-Time Voice Agent Bridge (`Voice Agents` / Samvaad):** Bidirectional WebSocket bridge (`WS /ws/voice-agent/{commitment_id}`) using `AsyncSamvaadAgent`, `BrowserWebSocketAudioInterface`, and 3 `SarvamTool` classes (`lock_commitment_draft`, `check_free_ist_slots`, `reschedule_commitment`).
-- **Voice Library & Dubbing Pipeline (`Content Studio`):** List voices (`GET /api/content-studio/voices`), clone a 10s sample (`POST /api/voice-clone/register`), and start RAM-only audio dubbing jobs (`POST /api/content-studio/dub`).
+| Moment in your day | What Pakka does | Powered by |
+| --- | --- | --- |
+| *"Haan yaar pakka, kabhi milte hain jaldi."* | Dropped silently as **Polite Filler** (`92.9%` in `123 ms`) — zero calendar spam | `Sarvam Prism` |
+| *"Match mast tha yaar… kal subah 10 baje electricity bill Rs 2450 bharna hai…"* | Ignores cricket & dinner chat, locks the bill with a `No delay` tag and safe `upi://pay` link | `Dictate` + `105B` + `Prism` + `Cowork` |
+| *"Priya said she'll send the rent receipt tomorrow 10 AM."* | Filed under **Owed to You (Inbound)** with a 1-tap polite WhatsApp follow-up | `Saaras` + `105B` + `Mayura` |
+| Two tasks booked within 45 min | Shown **side-by-side** on the MS Teams–style hourly grid + spoken overlap warning + **Auto-Resolve** | `Bulbul` + deterministic IST engine |
+| Same task deferred twice | Blocks rescheduling and opens the **60-Second Voice Circuit Breaker** | `Prism` + `Voice Agents` + `Content Studio` |
+| College PDF notice or bill photo | Extracts obligations straight onto your calendar | `Document AI` |
+| Gmail / Sample inbox scan | Ignores *"Flat 40% off"* promos; auto-schedules real bills & capstone deadlines | `IMAP` + `105B` + `Prism` |
+| *"Prepare an interview prep doc for Razorpay"* | Generates a downloadable `.md` brief (technical Qs, STAR prompts, smart questions) | `105B` + `Cowork` |
+| *"Kal mera kaunsa time free hai?"* | Reads your live SQLite IST calendar and replies aloud via Bulbul | `105B` + `Bulbul` |
+| Important non-schedule facts | Saved automatically to **Saved Notes** without cluttering your calendar | `105B` |
+
+---
+
+## Try It in 60 Seconds
+
+1. Start Pakka locally (Windows: double-click [`start-windows.bat`](start-windows.bat), or see [Run It Locally](#run-it-locally)) and open **`http://localhost:5199`**.
+2. Click **Demo** (top right) or tap the **Try** chips (**Polite filler** → **Mid-chat promise** → **Overlap test** → **Interview prep**).
+3. Open the **Calendar** tab to see the **MS Teams–style `7 AM – 11 PM IST` overlap grid** — click **Auto-Resolve Overlap** to move a collision into the next free IST slot with a drafted reschedule note.
+4. Expand any promise card to **Copy**, open **WhatsApp** / **Google Calendar**, download **`.ics`**, **Translate** into 10 Indian languages, click **Research & Prep**, or click **Defer** twice to trigger the **60s Reset**.
+5. Open **Insights** to:
+   - Run the **Prism vs. Token Factory Speed Race** on any Hinglish line,
+   - Click **Test Cowork Agent** to run `pakka-first-mile-agent` live with `@function_tool` helpers,
+   - Play the **9 PM Daily Debrief** (`Bulbul`), record a **10s Future-You Voice Clone** (`Content Studio`), or scan a **Sample Inbox**.
+
+---
+
+## How Sarvam Is Used
+
+Every core intelligence, voice, translation, agent, and verification loop runs on Sarvam AI's official SDKs (`sarvamai`, `sarvam-managed-agents`, `sarvam-conv-ai-sdk`, and OpenAI-compatible Token Factory).
+
+| # | Product | What it does in Pakka | Code |
+| --- | --- | --- | --- |
+| 1 | **Sarvam 105B** | Multi-item Hinglish extraction (`sarvam-105b-conversations`), cross-chunk stitching, schedule QA, interview prep & debrief synthesis | [`llm_service.py`](backend/services/llm_service.py) · [`assistant_service.py`](backend/services/assistant_service.py) |
+| 2 | **Sarvam Prism** | Calibrated sincerity gate (`hard` / `soft` / `filler` at `0.80` / `0.40`) & procrastination loop gate (`>= 0.65`) | [`prism_service.py`](backend/services/prism_service.py) |
+| 3 | **Dictate** | Default RAM-only Hinglish/English ambient speech-to-text | [`stt_service.py`](backend/services/stt_service.py) |
+| 4 | **Saaras** | Regional 10-language speech-to-text & translation (`saaras:v4`) | [`stt_service.py`](backend/services/stt_service.py) |
+| 5 | **Cowork** | Live Managed Agent (`pakka-first-mile-agent`) with `@function_tool` helpers + MCP server (`POST /api/mcp`) | [`cowork_service.py`](backend/services/cowork_service.py) · [`cowork/pakka_agent.py`](cowork/pakka_agent.py) · [`mcp_service.py`](backend/services/mcp_service.py) |
+| 6 | **Voice Agents** | 60-second Circuit Breaker coaching (`AsyncSamvaadAgent`, `BrowserWebSocketAudioInterface`, 3 `SarvamTool`s, `WS /ws/voice-agent/{id}`) | [`voice_agent_service.py`](backend/services/voice_agent_service.py) |
+| 7 | **Document AI** | Parses PDF notices, landlord letters & bills into structured obligations | [`doc_service.py`](backend/services/doc_service.py) |
+| 8 | **Mayura / Translate** | Translates drafts, reschedule notes & debriefs across 10 Indian languages | [`translate_service.py`](backend/services/translate_service.py) |
+| 9 | **Bulbul** | Spoken 9 PM daily debrief, schedule Q&A answers, overlap callouts & clarification questions (`bulbul:v3`) | [`tts_service.py`](backend/services/tts_service.py) |
+| 10 | **Content Studio** | 10s instant voice clone, voice library (`GET /api/content-studio/voices`) & RAM-only dubbing (`POST /api/content-studio/dub`) | [`clone_service.py`](backend/services/clone_service.py) |
+| 11 | **Token Factory** | Multi-model cross-verification (`Qwen`, `Gemma`, `DeepSeek`) & live **Prism vs. Token Factory Speed Race** | [`token_factory_service.py`](backend/services/token_factory_service.py) |
+
+**Supported languages (10 Indian + English):** `hi-IN` Hindi · `bn-IN` Bengali · `ta-IN` Tamil · `te-IN` Telugu · `kn-IN` Kannada · `ml-IN` Malayalam · `mr-IN` Marathi · `gu-IN` Gujarati · `pa-IN` Punjabi · `od-IN` Odia · `en-IN` English.
 
 ---
 
 ## Live Benchmark: Sarvam Prism vs. Token Factory
 
-Measured live on `"Haan yaar pakka, kabhi milte hain jaldi."` (classic Indian polite filler) via `POST /api/benchmark/race`:
+Measured live on `"Haan yaar pakka, kabhi milte hain jaldi."` via `POST /api/benchmark/race`:
 
 | Model | Engine | Predicted | Latency |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | **`sarvam-prism`** | Sarvam Prism (Decisions API) | **`filler` (92.9% conf)** | **`123 ms`** (`116 ms` raw gate) |
 | `qwen38-27b` | Token Factory | `soft` (70%) | `2,141 ms` |
 | `gemma4` | Token Factory | `soft` (95%) | `363 ms` |
 | `deepseekv4.1-flash-1214` | Token Factory | `soft` (70%) | `1,169 ms` |
 
-**Result:** Dedicated **Sarvam Prism** ran **~9.95× faster** than the Token Factory LLM average (`1,224 ms`) *and* nailed the culturally nuanced Hinglish filler classification (`filler` at `92.9%`) where general LLMs hedged to `soft`.
-
-Run the full 12-case Hinglish benchmark anytime:
-
-```bash
-python scripts/pakka_bench.py
-```
-
-Results save to `benchmarks/pakka_bench_latest.json`.
+**Result:** Dedicated **Sarvam Prism** ran **9.95× faster** than the Token Factory LLM average (`1,224 ms`) *and* nailed the culturally nuanced Indian polite-filler verdict (`filler` at `92.9%`) where general open-weight models hedged to `soft`.
 
 ---
 
-## Run the Standalone Cowork Agent & Tests
+## Architecture
 
-```bash
-# Run Pakka's Sarvam Cowork Managed Agent directly (calls @function_tool helpers)
-python cowork/pakka_agent.py "Pay BESCOM electricity bill Rs 2450 by tomorrow 6 PM IST"
-
-# Run the offline unit test suite
-python -m unittest tests/test_pakka_core.py -v
+```mermaid
+flowchart LR
+  U([You · Mic / Text / PDF / Email]) --> W[Pakka Web UI<br/>Pause-aware VAD · 1.5s RAM ring buffer]
+  W --> API[FastAPI Backend<br/>0 bytes audio saved · io.BytesIO purged]
+  API --> IN[Dictate · Saaras v4 · Document AI]
+  IN --> LLM[Sarvam 105B<br/>extract · stitch · Q&A]
+  LLM --> PRISM[Sarvam Prism<br/>Sincerity & Deferral Gates]
+  PRISM --> DET{{Deterministic Python<br/>IST slots · 45m collisions<br/>No-delay lock · UPI/ICS}}
+  DET --> COWORK[Cowork Managed Agent & MCP<br/>first-mile drafts & checklists]
+  DET --> VOICE[Bulbul v3 · Content Studio<br/>overlap alerts · 9 PM debrief]
+  W <-->|60s Circuit Breaker| SAMVAAD[Voice Agents · Samvaad<br/>WS /ws/voice-agent]
+  PRISM -.->|Speed Race| TF[Token Factory<br/>Qwen · Gemma · DeepSeek]
 ```
+
+- **Models never guess IST math, overlaps, or payment links.** Free-slot windows, 45-minute collision detection, `No delay` protection, `.ics` timestamps, and `upi://pay` links are computed in deterministic Python ([`assistant_service.py`](backend/services/assistant_service.py), [`pipeline.py`](backend/services/pipeline.py), [`action_agent_service.py`](backend/services/action_agent_service.py), [`mcp_service.py`](backend/services/mcp_service.py)).
+- **0 bytes of audio ever touch disk.** Client-side RMS VAD keeps silence local; uploaded bytes live in `io.BytesIO` and are explicitly zeroed, truncated, and closed in `finally:`.
+- **Never auto-sends or auto-pays.** Every WhatsApp link, email draft, and `upi://pay` deep link requires explicit human confirmation.
 
 ---
 
-## Prerequisites
+## Run It Locally
 
-- **Python** `3.10+`
-- **Node.js** `18+` (includes `npm`)
+### Prerequisites
+- **Python** `3.10+` · **Node.js** `18+`
 - **Sarvam AI API Key** from [indus.sarvam.ai/key-management](https://indus.sarvam.ai/key-management)
 
----
-
-## Quick Start (Local Setup)
-
-### 1. Clone the Repo & Configure `.env`
-
+### Setup
 ```bash
 git clone https://github.com/siddzzzz/Pakka.git
 cd Pakka
-cp .env.example .env
-```
-
-*(Windows PowerShell: `Copy-Item .env.example .env`)*
-
-Open `.env` and add your API key:
-
-```env
-SARVAM_API_KEY=your_sarvam_api_key_here
-```
-
-> Never commit `.env` — it is already listed in `.gitignore`. All optional platform IDs (`SARVAM_COWORK_AGENT_ID`, `SARVAM_VOICE_AGENT_*`, `SARVAM_CLONED_VOICE_ID`) can be left blank; Pakka runs cleanly out of the box using only `SARVAM_API_KEY`.
-
-### 2. Install & Run the Backend (Port `8765`)
-
-Pakka uses your system Python environment (no virtual environment required):
-
-```bash
+cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
+# Add SARVAM_API_KEY=... to .env
 pip install -r requirements.txt
-uvicorn backend.main:app --reload --port 8765
 ```
 
-- Health check: `http://localhost:8765/api/health`
-- Interactive API docs (Swagger): `http://localhost:8765/docs`
+**Windows (1-click):** double-click [`start-windows.bat`](start-windows.bat) (starts API on `:8765`, UI on `:5199`, and opens your browser).
 
-### 3. Install & Run the Frontend (Port `5199`)
-
-Open a **second terminal**:
-
-**Windows (PowerShell):**
-```powershell
-cd frontend
-npm.cmd install
-npm.cmd run dev
-```
-
-**macOS / Linux:**
+**Manual (2 terminals):**
 ```bash
-cd frontend
-npm install
-npm run dev
+# Terminal 1 — Backend (:8765)
+uvicorn backend.main:app --reload --port 8765
+
+# Terminal 2 — Frontend (:5199)
+cd frontend && npm install && npm run dev   # Windows PowerShell: npm.cmd install; npm.cmd run dev
 ```
 
-Open **`http://localhost:5199`** in your browser. *(Vite automatically proxies `/api` and `/ws` requests to `http://127.0.0.1:8765`.)*
+- Web UI: `http://localhost:5199`
+- API Health: `http://localhost:8765/api/health` · Swagger Docs: `http://localhost:8765/docs`
 
 ---
 
-## 60-Second Walkthrough
+## Deploy Your Own
 
-1. **Try the Sample Day:** Click **Demo** (top right) to run 5 realistic Hinglish/regional moments — casual chat (ignored), polite filler (dropped), mid-conversation promise (extracted), outbound pitch deck, and inbound rent receipt.
-2. **Test the Live Mic:** Click the circular **Mic** button on the **Today** tab and speak naturally in Hindi, Hinglish, or English (or toggle **Hinglish / Regional** for 10-language `Saaras v4` mode). Tap **Pause** (or press `Space`) anytime for instant privacy mute.
-3. **Scan a Notice (`Document AI`):** Click the **paperclip** icon in the input bar to upload a `.pdf`, `.png`, `.jpg`, or `.txt` notice and extract deadlines straight into your calendar.
-4. **Explore Drafts & Translation:** Expand any promise card to **Copy** the draft, open **WhatsApp** / **Google Calendar**, download **`.ics`**, **Translate** into 10 Indian languages, run **Check** (Token Factory multi-model audit), or click **Defer** twice to trigger the **60s Reset**.
-5. **View Visual Overlaps:** Open the **Calendar** tab to see timed tasks on the `7 AM – 11 PM IST` grid — overlapping tasks automatically render side-by-side in rose.
-6. **Play Debrief & Clone Your Voice:** Open **Insights** to generate the **9 PM Daily Debrief** (`Bulbul`), record a **10-second Voice Clone** (`Content Studio`), and inspect live latencies & call counts across all **11 Sarvam AI products**.
+Pakka ships with ready-to-use deployment blueprints for **Render** ([`render.yaml`](render.yaml)) and **Vercel** ([`frontend/vercel.json`](frontend/vercel.json)):
 
----
+1. **Backend (Render):** Create a Blueprint from this repo (`render.yaml` installs `requirements.txt` and starts `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`). Add `SARVAM_API_KEY` and set `PAKKA_CORS_ORIGINS` to your Vercel URL.
+2. **Frontend (Vercel):** Import this repo with **Root Directory** = `frontend`, add `VITE_API_BASE=https://your-render-api.onrender.com` (no trailing slash), and deploy. WebSockets automatically upgrade to `wss://`.
 
-## Supported Indian Languages (10 + English)
-
-`hi-IN` (Hindi) · `bn-IN` (Bengali) · `ta-IN` (Tamil) · `te-IN` (Telugu) · `kn-IN` (Kannada) · `ml-IN` (Malayalam) · `mr-IN` (Marathi) · `gu-IN` (Gujarati) · `pa-IN` (Punjabi) · `od-IN` (Odia) · `en-IN` (English)
-
----
-
-## All 11 Sarvam AI Products
-
-| # | Product | Role in Pakka | Source File |
-|---|---|---|---|
-| 1 | **Sarvam 105B** | Multi-item extraction (`sarvam-105b-conversations`), cross-chunk stitching, IST date resolution & debrief synthesis | `backend/services/llm_service.py` |
-| 2 | **Sarvam Prism** | Dual calibrated probability gates (Sincerity & Deferral Risk) | `backend/services/prism_service.py` |
-| 3 | **Dictate** | Default RAM-only Hinglish/English ambient STT | `backend/services/stt_service.py` |
-| 4 | **Saaras** | Regional 10-language speech-to-text & translation (`saaras:v4`) | `backend/services/stt_service.py` |
-| 5 | **Cowork** | Managed Agents SDK (`sarvam-managed-agents`) with `@function_tool` calendar/UPI helpers (`POST /api/cowork/run`) | `backend/services/cowork_service.py`, `cowork/pakka_agent.py` |
-| 6 | **Voice Agents** | 60-second Circuit Breaker coaching (`AsyncSamvaadAgent` + `WS /ws/voice-agent/{commitment_id}` + 3 `SarvamTool`s) | `backend/services/voice_agent_service.py` |
-| 7 | **Document AI** | PDF/image notice parsing with Sarvam Vision | `backend/services/doc_service.py` |
-| 8 | **Mayura / Translate** | Draft & debrief translation across 10 Indian languages | `backend/services/translate_service.py` |
-| 9 | **Bulbul** | Spoken 9 PM daily debrief & voice reminders (`bulbul:v3`) | `backend/services/tts_service.py` |
-| 10 | **Content Studio** | 10s voice clone, voice library (`GET /api/content-studio/voices`) & RAM-only dubbing (`POST /api/content-studio/dub`) | `backend/services/clone_service.py` |
-| 11 | **Token Factory** | Multi-model cross-verification & **Prism vs. Token Factory Speed Race** (`POST /api/benchmark/race`) | `backend/services/token_factory_service.py` |
+| Variable | Required | Enables |
+| --- | --- | --- |
+| `SARVAM_API_KEY` | Yes | All 11 Sarvam AI products |
+| `PAKKA_CORS_ORIGINS` | Prod | Allows your deployed Vercel domain |
+| `VITE_API_BASE` | Prod (Vercel) | Points frontend REST & WS to Render backend |
+| `SARVAM_VOICE_AGENT_APP_ID`, `_ORG_ID`, `_WORKSPACE_ID` | No | Dedicated live [Samvaad Voice Agent](voice-agent/README.md) |
+| `GMAIL_IMAP_USER`, `GMAIL_IMAP_APP_PASSWORD` | No | Live read-only Gmail inbox scan (sample inbox works without it) |
 
 ---
 
-## Project Structure
+## Quality & Verification
 
-```
-Pakka/
-├── .env.example                 # Environment variable template (copy to .env)
-├── render.yaml                  # Render backend deployment blueprint
-├── requirements.txt             # Python dependencies (including official Sarvam SDKs)
-├── cowork/
-│   └── pakka_agent.py           # Standalone Sarvam Cowork Managed Agent CLI runner
-├── scripts/
-│   └── pakka_bench.py           # 12-case Prism vs. Token Factory Hinglish benchmark
-├── tests/
-│   └── test_pakka_core.py       # Offline unit test suite
-├── backend/
-│   ├── config.py                # Settings, 10-language map & 11-product catalog
-│   ├── db.py                    # SQLite schema (utterances, commitments, summaries, notes, telemetry)
-│   ├── main.py                  # FastAPI REST endpoints, reminder loop, /ws/events & /ws/voice-agent
-│   ├── schemas.py               # Pydantic v2 models
-│   └── services/                # Modular wrappers for all 11 Sarvam AI products
-└── frontend/
-    ├── vercel.json              # Vercel SPA fallback rewrite config
-    ├── vite.config.ts           # Dev server on :5199 proxying /api & /ws -> :8765
-    └── src/
-        ├── App.tsx              # Pause-aware VAD mic engine, WebSocket & app state
-        ├── api.ts               # Typed REST client (supports VITE_API_BASE)
-        ├── utils/audio.ts       # Pure in-browser 16kHz WAV encoder
-        └── components/          # Today, Calendar (overlap grid), Insights (Speed Race), modals
+```bash
+python -m unittest tests/test_pakka_core.py -v   # 25 offline unit & API tests (0.1s)
+python scripts/verify_live.py                    # Live smoke test across Sarvam APIs
+python scripts/pakka_bench.py                    # 12-case Hinglish Prism vs. Token Factory benchmark
+python cowork/pakka_agent.py "Pay BESCOM bill Rs 2450 by tomorrow 6 PM IST"
 ```
 
 ---
 
-## Deploying to Production (Render + Vercel)
+## Documentation
 
-### 1. Backend on Render (`render.yaml`)
-1. Push this repo to GitHub and create a new **Blueprint** on [Render](https://render.com/).
-2. Render automatically reads `render.yaml` (`pip install -r requirements.txt` and `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`).
-3. Set `SARVAM_API_KEY` (and optional `GMAIL_IMAP_USER` / `GMAIL_IMAP_APP_PASSWORD`) in Render's Environment tab.
-4. Update `PAKKA_CORS_ORIGINS` to your deployed Vercel frontend URL.
+[Set up Pakka in Sarvam Cowork (MCP + Managed Agent)](cowork/README.md) · [Set up the Samvaad Voice Agent](voice-agent/README.md)
 
-### 2. Frontend on Vercel (`frontend/vercel.json`)
-1. Import the repo on [Vercel](https://vercel.com/) with **Root Directory** set to `frontend`.
-2. Add environment variable `VITE_API_BASE` pointing to your Render backend URL (e.g. `https://pakka-api.onrender.com`, no trailing slash).
-3. Deploy — `frontend/vercel.json` handles SPA routing, and WebSockets automatically switch to `wss://`.
-
----
-
-## Troubleshooting
-
-- **PowerShell blocks `npm`:** Use `npm.cmd install` and `npm.cmd run dev` instead of `npm`.
-- **Port already in use:** Backend defaults to `8765` and frontend to `5199` specifically to avoid `8000` / `5173`. You can override them via `--port <PORT>` and `frontend/vite.config.ts`.
-- **Timezone error on Windows (`Asia/Kolkata`):** Ensure `tzdata` is installed (`pip install -r requirements.txt` includes `tzdata>=2024.2`).
-- **Clear local demo data:** Delete `backend/pakka.db` and restart the backend — SQLite recreates clean tables automatically on startup.
-- **Mic access blocked:** Allow microphone permission for `http://localhost:5199` in your browser (or use HTTPS in production).
-
----
-
-## Hackathon Info
-
-Built solo by **Siddharth Sahay** for the **Sarvam AI Year-End Hackathon** (Dec 25–30, 2026) — Track 05 (*Stop Procrastinating*).
+<p align="center">Built solo by <b>Siddharth Sahay</b> for the Sarvam AI Year-End Hackathon (Dec 25–30, 2026)</p>

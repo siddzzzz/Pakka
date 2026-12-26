@@ -47,6 +47,7 @@ from backend.services.cowork_service import generate_first_mile_pack, run_cowork
 from backend.services.demo_service import DEMO_SCENARIOS
 from backend.services.doc_service import parse_document_bytes
 from backend.services.llm_service import generate_debrief_script
+from backend.services.mcp_service import handle_mcp_request
 from backend.services.pipeline import is_protected_commitment, process_utterance, serialize_commitment, serialize_utterance
 from backend.services.prism_service import evaluate_deferral_risk
 from backend.services.stt_service import transcribe_ephemeral
@@ -650,6 +651,11 @@ def cowork_run(payload: Dict[str, Any]):
         raise HTTPException(status_code=400, detail="prompt is required")
     title = str(payload.get("title") or prompt[:60]).strip()
     return run_cowork_managed_agent(prompt=prompt, title=title)
+
+
+@app.post("/api/mcp")
+def mcp_endpoint(payload: Dict[str, Any], db: Session = Depends(get_db)):
+    return handle_mcp_request(db, payload)
 
 
 @app.get("/api/content-studio/voices")

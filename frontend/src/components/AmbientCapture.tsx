@@ -18,10 +18,11 @@ interface Props {
 }
 
 const QUICK_CHIPS = [
+  { label: 'Polite filler', text: 'Haan yaar pakka, kabhi milte hain jaldi.' },
+  { label: 'Mid-chat promise', text: 'Match mast tha yaar, waise kal subah 10 baje electricity bill Rs 2450 bharna hai, dinner mein kya khayein?' },
+  { label: 'Overlap test', text: 'Kal subah 10 baje dentist appointment bhi hai.' },
   { label: 'Free time?', text: 'Kal mera kaunsa time free hai?' },
   { label: 'Interview prep', text: 'Prepare an interview prep doc for my Razorpay Backend Intern interview.' },
-  { label: 'Mid-chat promise', text: 'Match mast tha yaar, waise kal subah 10 baje electricity bill bharna hai, dinner mein kya khayein?' },
-  { label: 'Polite filler', text: 'Haan yaar pakka, kabhi milte hain jaldi.' },
 ]
 
 export function AmbientCapture({

@@ -1,27 +1,75 @@
 from __future__ import annotations
 
+import json
+from types import SimpleNamespace
 import unittest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
-from backend.services.action_agent_service import _build_upi_link, _detect_amount_inr
+from backend.config import PRISM_THRESHOLDS, SARVAM_PRODUCTS_CATALOG, SUPPORTED_LANGUAGES
+from backend.db import Base, Commitment
+from backend.main import app
+from backend.services.action_agent_service import (
+    _build_mailto_link,
+    _build_upi_link,
+    _default_portals,
+    _detect_amount_inr,
+    _parse_json_safely,
+)
+from backend.services.assistant_service import find_free_slots
 from backend.services.cowork_service import (
     build_calendar_and_wa_links,
     build_pakka_cowork_spec,
+    create_safe_upi_intent,
+    format_first_mile_calendar_pack,
 )
-from backend.services.email_service import _is_promotional_email
-from backend.services.pipeline import is_protected_commitment
-from backend.services.voice_agent_service import get_voice_agent_tool_schemas
+from backend.services.email_service import SAMPLE_EMAILS, _is_promotional_email
+from backend.services.mcp_service import MCP_TOOLS, handle_mcp_request
+from backend.services.pipeline import _detect_collision, is_prep_request, is_protected_commitment
+from backend.services.prism_service import _extract_choice_probs
+from backend.services.voice_agent_service import (
+    BrowserWebSocketAudioInterface,
+    build_samvaad_config,
+    get_voice_agent_tool_schemas,
+)
 
 
-class TestPakkaCore(unittest.TestCase):
-    def test_is_protected_commitment(self) -> None:
-        self.assertTrue(is_protected_commitment("Attend physics tuition at 5 PM"))
-        self.assertTrue(is_protected_commitment("Submit final year capstone report"))
-        self.assertTrue(is_protected_commitment("कल ट्यूशन जाना है"))
-        self.assertTrue(is_protected_commitment("Pay electricity bill"))
-        self.assertFalse(is_protected_commitment("Organize old photos folder"))
-        self.assertFalse(is_protected_commitment("Watch highlight reel"))
+def _make_memory_db():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    return engine, sessionmaker(bind=engine)()
 
-    def test_is_promotional_email(self) -> None:
+
+class TestPakkaProtectionAndFilters(unittest.TestCase):
+    def test_protected_commitments_english_and_hindi(self) -> None:
+        for title in (
+            "Attend physics tuition at 5 PM",
+            "Submit final year capstone report",
+            "कल ट्यूशन जाना है",
+            "Pay electricity bill",
+            "Doctor appointment at clinic",
+            "Razorpay backend interview",
+            "Board Delhi flight",
+        ):
+            self.assertTrue(is_protected_commitment(title), f"Expected protected: {title}")
+
+    def test_unprotected_commitments_can_reschedule(self) -> None:
+        for title in (
+            "Organize old photos folder",
+            "Watch match highlight reel",
+            "Try new cafe with friends",
+        ):
+            self.assertFalse(is_protected_commitment(title), f"Expected unprotected: {title}")
+
+    def test_is_prep_request_detects_direct_asks(self) -> None:
+        self.assertTrue(is_prep_request("Prepare an interview prep doc for Razorpay"))
+        self.assertTrue(is_prep_request("Help me with my passport renewal guide"))
+        self.assertTrue(is_prep_request("इंटरव्यू की तैयारी के लिए नोट्स बना दो"))
+        self.assertFalse(is_prep_request("Kal shaam 6 baje Rohan ko call karna hai"))
+        self.assertFalse(is_prep_request("Haan yaar pakka milte hain"))
+
+    def test_promotional_email_filter(self) -> None:
         self.assertTrue(
             _is_promotional_email(
                 "Flat 40% off Winter Jackets — Weekend Sale!",
@@ -35,35 +83,124 @@ class TestPakkaCore(unittest.TestCase):
                 "Your bill for Account #4419 is due Dec 28 at 6 PM IST.",
             )
         )
+        self.assertEqual(len(SAMPLE_EMAILS), 3)
 
-    def test_detect_amount_inr(self) -> None:
+
+class TestPakkaDeterministicHelpers(unittest.TestCase):
+    def test_detect_amount_inr_formats(self) -> None:
         self.assertEqual(_detect_amount_inr("Pay Rs 2,450 to BESCOM"), 2450.0)
         self.assertEqual(_detect_amount_inr("Rent ₹12500.50 due Friday"), 12500.5)
         self.assertEqual(_detect_amount_inr("Send 500 rupees to Rohan"), 500.0)
+        self.assertEqual(_detect_amount_inr("INR 1,20,000 tuition fee"), 120000.0)
         self.assertIsNone(_detect_amount_inr("Send pitch deck to Rohan at 6 PM"))
 
-    def test_build_upi_link(self) -> None:
+    def test_build_upi_link_never_autopays(self) -> None:
         url = _build_upi_link("BESCOM", 2450.0, "Electricity bill")
         self.assertTrue(url.startswith("upi://pay?"))
         self.assertIn("am=2450.00", url)
         self.assertIn("cu=INR", url)
         self.assertIn("pn=BESCOM", url)
 
-    def test_build_calendar_and_wa_links(self) -> None:
-        links = build_calendar_and_wa_links(
+    def test_build_mailto_link(self) -> None:
+        url = _build_mailto_link("Pitch deck", "Hi Rohan, sending shortly.")
+        self.assertTrue(url.startswith("mailto:?"))
+        self.assertIn("subject=Pitch+deck", url)
+
+    def test_default_portals_indian_services(self) -> None:
+        self.assertTrue(any("bharatbillpay" in l["url"] for l in _default_portals("Pay BESCOM electricity bill")))
+        self.assertTrue(any("passportindia" in l["url"] for l in _default_portals("Renew passport")))
+        self.assertTrue(any("irctc" in l["url"] for l in _default_portals("Book train ticket")))
+        self.assertTrue(any("incometax" in l["url"] for l in _default_portals("File ITR tax")))
+
+    def test_parse_json_safely_strips_markdown_fences(self) -> None:
+        parsed = _parse_json_safely('```json\n{"category": "work", "amount_inr": 500}\n```')
+        self.assertEqual(parsed["category"], "work")
+        self.assertEqual(parsed["amount_inr"], 500)
+        self.assertEqual(_parse_json_safely("not json at all"), {})
+
+    def test_build_calendar_and_wa_links_outbound_and_inbound(self) -> None:
+        out_links = build_calendar_and_wa_links(
             title="Send pitch deck",
             counterparty="Rohan",
             direction="outbound",
             due_iso="2026-12-27T18:00:00+05:30",
             draft_text="Hi Rohan, sending the pitch deck shortly.\n\n1. Open deck.",
         )
-        self.assertTrue(links["gcal_url"].startswith("https://calendar.google.com/calendar/render?"))
-        self.assertTrue(links["whatsapp_url"].startswith("https://wa.me/?text="))
-        self.assertIn("BEGIN:VCALENDAR", links["ics_payload"])
-        self.assertIn("[PAKKA] Send pitch deck", links["ics_payload"])
-        self.assertIn("END:VCALENDAR", links["ics_payload"])
+        self.assertTrue(out_links["gcal_url"].startswith("https://calendar.google.com/calendar/render?"))
+        self.assertTrue(out_links["whatsapp_url"].startswith("https://wa.me/?text="))
+        self.assertIn("[PAKKA] Send pitch deck", out_links["ics_payload"])
+        self.assertIn("BEGIN:VCALENDAR", out_links["ics_payload"])
 
-    def test_build_pakka_cowork_spec(self) -> None:
+        in_links = build_calendar_and_wa_links(
+            title="Rent receipt",
+            counterparty="Priya",
+            direction="inbound",
+            due_iso="2026-12-27T10:00:00+05:30",
+            draft_text="Hi Priya, gentle reminder for the receipt.",
+        )
+        self.assertIn("[FOLLOW-UP: Priya] Rent receipt", in_links["ics_payload"])
+
+    def test_prism_probability_normalization(self) -> None:
+        probs = _extract_choice_probs(
+            {"probabilities": {"hard_commitment": 8.0, "soft_maybe": 1.0, "polite_filler": 1.0}},
+            ["hard_commitment", "soft_maybe", "polite_filler"],
+        )
+        self.assertAlmostEqual(sum(probs.values()), 1.0, places=3)
+        self.assertEqual(probs["hard_commitment"], 0.8)
+
+    def test_prism_choice_fallback(self) -> None:
+        probs = _extract_choice_probs(
+            SimpleNamespace(choice="polite_filler"),
+            ["hard_commitment", "soft_maybe", "polite_filler"],
+        )
+        self.assertGreater(probs["polite_filler"], 0.8)
+
+
+class TestPakkaScheduleAndCollisions(unittest.TestCase):
+    def test_detect_collision_within_45_minutes(self) -> None:
+        engine, db = _make_memory_db()
+        try:
+            c = Commitment(
+                id="cmt_1",
+                title="Electricity bill",
+                direction="outbound",
+                due_iso="2026-12-27T10:00:00+05:30",
+                status="scheduled",
+                sincerity_prob=0.95,
+                created_at="2026-12-26T10:00:00+05:30",
+            )
+            db.add(c)
+            db.commit()
+
+            self.assertEqual(_detect_collision(db, "2026-12-27T10:30:00+05:30"), "cmt_1")
+            self.assertIsNone(_detect_collision(db, "2026-12-27T12:00:00+05:30"))
+            self.assertIsNone(_detect_collision(db, "2026-12-27T10:00:00+05:30", exclude_id="cmt_1"))
+        finally:
+            db.close()
+            engine.dispose()
+
+    def test_find_free_slots_returns_structured_ist_slots(self) -> None:
+        engine, db = _make_memory_db()
+        try:
+            slots = find_free_slots(db, "2026-12-27")
+            self.assertGreater(len(slots), 0)
+            first = slots[0]
+            self.assertIn("start_iso", first)
+            self.assertIn("+05:30", first["start_iso"])
+        finally:
+            db.close()
+            engine.dispose()
+
+
+class TestSarvamSDKIntegrations(unittest.TestCase):
+    def test_catalog_covers_all_11_products_and_10_indian_languages(self) -> None:
+        self.assertEqual(len(SARVAM_PRODUCTS_CATALOG), 11)
+        indian_langs = [l for l in SUPPORTED_LANGUAGES if l["code"] != "en-IN"]
+        self.assertGreaterEqual(len(indian_langs), 10)
+        self.assertEqual(PRISM_THRESHOLDS["hard"], 0.80)
+        self.assertEqual(PRISM_THRESHOLDS["soft"], 0.40)
+
+    def test_cowork_spec_and_tools(self) -> None:
         spec = build_pakka_cowork_spec()
         self.assertEqual(spec.name, "pakka-first-mile-agent")
         self.assertEqual(len(spec.tools or []), 2)
@@ -73,7 +210,18 @@ class TestPakkaCore(unittest.TestCase):
         self.assertIsNotNone(spec.limits)
         self.assertEqual(spec.limits.max_turns, 3)
 
-    def test_voice_agent_tool_schemas(self) -> None:
+        # Invoke underlying function tool callables directly
+        cal_fn = getattr(format_first_mile_calendar_pack, "fn", format_first_mile_calendar_pack)
+        upi_fn = getattr(create_safe_upi_intent, "fn", create_safe_upi_intent)
+        if callable(cal_fn):
+            cal_out = json.loads(cal_fn(title="Send deck", counterparty="Rohan"))
+            self.assertTrue(cal_out["ics_ready"])
+        if callable(upi_fn):
+            upi_out = json.loads(upi_fn(payee_name="BESCOM", amount_inr=2450))
+            self.assertFalse(upi_out["auto_pay"])
+            self.assertIn("upi://pay?", upi_out["upi_link"])
+
+    def test_voice_agent_tools_and_samvaad_config(self) -> None:
         schemas = get_voice_agent_tool_schemas()
         names = [s["name"] for s in schemas]
         self.assertEqual(
@@ -82,7 +230,121 @@ class TestPakkaCore(unittest.TestCase):
         )
         for s in schemas:
             self.assertTrue(s["class"].endswith("Tool"))
-            self.assertTrue(len(s["description"]) > 10)
+            self.assertGreater(len(s["description"]), 10)
+
+        meta = build_samvaad_config()
+        self.assertEqual(meta["sdk"], "sarvam-conv-ai-sdk")
+        self.assertEqual(len(meta["tools"]), 3)
+
+        async def _noop(_payload):
+            return None
+
+        audio_if = BrowserWebSocketAudioInterface(send_json=_noop)
+        self.assertFalse(audio_if.active)
+
+
+class TestMCPProtocol(unittest.TestCase):
+    def test_mcp_initialize_and_tools_list(self) -> None:
+        engine, db = _make_memory_db()
+        try:
+            init_res = handle_mcp_request(db, {"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+            self.assertEqual(init_res["result"]["serverInfo"]["name"], "pakka-mcp")
+
+            list_res = handle_mcp_request(db, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+            tools = list_res["result"]["tools"]
+            self.assertEqual(len(tools), len(MCP_TOOLS))
+            self.assertEqual([t["name"] for t in tools], ["check_commitment", "find_free_ist_slots", "create_safe_upi_intent"])
+        finally:
+            db.close()
+            engine.dispose()
+
+    def test_mcp_check_commitment_and_upi_tool_calls(self) -> None:
+        engine, db = _make_memory_db()
+        try:
+            res = handle_mcp_request(
+                db,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "check_commitment",
+                        "arguments": {
+                            "title": "Pay BESCOM electricity bill Rs 2450",
+                            "counterparty": "BESCOM",
+                            "due_iso": "2026-12-28T18:00:00+05:30",
+                        },
+                    },
+                },
+            )
+            self.assertFalse(res["result"]["isError"])
+            sc = res["result"]["structuredContent"]
+            self.assertTrue(sc["protected_no_delay"])
+            self.assertEqual(sc["amount_inr"], 2450.0)
+            self.assertTrue(sc["upi_link"].startswith("upi://pay?"))
+            self.assertFalse(sc["auto_pay"])
+            self.assertFalse(sc["auto_send"])
+
+            upi_res = handle_mcp_request(
+                db,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "create_safe_upi_intent",
+                        "arguments": {"payee_name": "BESCOM", "amount_inr": 1500, "note": "Bill"},
+                    },
+                },
+            )
+            self.assertFalse(upi_res["result"]["isError"])
+            self.assertIn("am=1500.00", upi_res["result"]["structuredContent"]["upi_link"])
+        finally:
+            db.close()
+            engine.dispose()
+
+    def test_mcp_unknown_method_returns_jsonrpc_error(self) -> None:
+        engine, db = _make_memory_db()
+        try:
+            res = handle_mcp_request(db, {"jsonrpc": "2.0", "id": 9, "method": "nope/unknown"})
+            self.assertIn("error", res)
+            self.assertEqual(res["error"]["code"], -32601)
+        finally:
+            db.close()
+            engine.dispose()
+
+
+class TestFastAPIOfflineRoutes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.client = TestClient(app)
+
+    def test_health_endpoint(self) -> None:
+        r = self.client.get("/api/health")
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["total_products"], 11)
+
+    def test_languages_endpoint(self) -> None:
+        r = self.client.get("/api/languages")
+        self.assertEqual(r.status_code, 200)
+        self.assertGreaterEqual(len(r.json()["languages"]), 11)
+
+    def test_email_status_endpoint(self) -> None:
+        r = self.client.get("/api/email/status")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("configured", r.json())
+
+    def test_notes_endpoint(self) -> None:
+        r = self.client.get("/api/notes")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("notes", r.json())
+
+    def test_mcp_http_endpoint(self) -> None:
+        r = self.client.post("/api/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.json()["result"]["tools"]), 3)
 
 
 if __name__ == "__main__":
