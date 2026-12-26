@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from './api'
+import { API_BASE, api } from './api'
 import { AmbientCapture } from './components/AmbientCapture'
 import { BenchmarkModal } from './components/BenchmarkModal'
 import { CalendarView } from './components/CalendarView'
@@ -123,8 +123,10 @@ export default function App() {
 
     function connect() {
       if (closed) return
-      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-      ws = new WebSocket(`${proto}://${window.location.host}/ws/events`)
+      const wsBase = API_BASE
+        ? API_BASE.replace(/^http/, 'ws')
+        : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`
+      ws = new WebSocket(`${wsBase}/ws/events`)
       ws.onopen = () => setWsConnected(true)
       ws.onclose = () => {
         setWsConnected(false)

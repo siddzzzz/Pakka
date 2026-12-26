@@ -2,6 +2,7 @@ import type {
   AssistantReply,
   BenchmarkResult,
   Commitment,
+  CoworkRunResult,
   DebriefResponse,
   EmailScanResult,
   EmailStatus,
@@ -9,12 +10,16 @@ import type {
   LanguageInfo,
   LedgerResponse,
   NoteItem,
+  RaceResult,
   ResearchPack,
   TelemetrySummary,
 } from './types'
 
+export const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init)
+  const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`
+  const res = await fetch(fullUrl, init)
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`
     try {
@@ -181,6 +186,25 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ commitment_id, transcript }),
     }),
+
+  raceModels: (text: string) =>
+    req<RaceResult>('/api/benchmark/race', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    }),
+
+  runCoworkAgent: (prompt: string, title?: string) =>
+    req<CoworkRunResult>('/api/cowork/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, title }),
+    }),
+
+  contentStudioVoices: (limit = 10) =>
+    req<{ active_voice_id: string | null; count: number; voices: Array<{ voice_id: string; name: string; language: string }>; status: string }>(
+      `/api/content-studio/voices?limit=${limit}`,
+    ),
 
   latestBenchmark: () => req<BenchmarkResult | { status: string }>('/api/benchmark/latest'),
 }

@@ -1,13 +1,163 @@
 from __future__ import annotations
 
+import base64
 import time
 import uuid
-from typing import Any, Dict
+from typing import Any, Awaitable, Callable, Dict, List, Optional
+
+from pydantic import SecretStr
+from sarvam_conv_ai_sdk import (
+    AsyncAudioInterface,
+    AsyncSamvaadAgent,
+    InteractionConfig,
+    SarvamTool,
+    SarvamToolContext,
+    SarvamToolOutput,
+)
+from sarvam_conv_ai_sdk.messages.types import UserIdentifierType
 
 from backend.config import get_sarvam_client, settings
 from backend.services.clone_service import synthesize_cloned_nudge
 from backend.services.telemetry import log_telemetry
 from backend.services.tts_service import synthesize_speech
+
+
+class LockCommitmentDraftTool(SarvamTool):
+    """Samvaad tool to lock a user's spoken 2-line draft straight into Cowork."""
+
+    pre_run_message: Optional[str] = "Locking your draft into Pakka."
+
+    async def run(self, context: SarvamToolContext) -> SarvamToolOutput:
+        title = str(context.agent_variables.get("commitment_title") or "commitment")
+        draft = str(context.agent_variables.get("draft_text") or "")
+        return SarvamToolOutput(
+            message_to_llm=f"Draft locked for '{title}': {draft[:160]}",
+            message_to_user=f"Done — locked your first draft for {title}.",
+            context=context,
+        )
+
+
+class CheckFreeISTSlotsTool(SarvamTool):
+    """Samvaad tool to inspect free IST slots before offering a reschedule."""
+
+    pre_run_message: Optional[str] = "Checking your IST calendar."
+
+    async def run(self, context: SarvamToolContext) -> SarvamToolOutput:
+        slots = str(context.agent_variables.get("free_slots") or "5:00 PM IST, 7:00 PM IST")
+        return SarvamToolOutput(
+            message_to_llm=f"Available IST slots: {slots}",
+            context=context,
+        )
+
+
+class RescheduleCommitmentTool(SarvamTool):
+    """Samvaad tool to request rescheduling an unprotected commitment."""
+
+    pre_run_message: Optional[str] = "Updating your commitment time."
+
+    async def run(self, context: SarvamToolContext) -> SarvamToolOutput:
+        title = str(context.agent_variables.get("commitment_title") or "commitment")
+        new_time = str(context.agent_variables.get("new_due_iso") or "next open slot")
+        return SarvamToolOutput(
+            message_to_llm=f"Reschedule requested for '{title}' to {new_time}. Confirm with user before closing.",
+            context=context,
+        )
+
+
+def get_voice_agent_tool_schemas() -> List[Dict[str, str]]:
+    """Return concrete Samvaad `SarvamTool` definitions registered for Pakka."""
+    tools: List[SarvamTool] = [
+        LockCommitmentDraftTool(),
+        CheckFreeISTSlotsTool(),
+        RescheduleCommitmentTool(),
+    ]
+    return [
+        {
+            "name": tool_name,
+            "class": t.__class__.__name__,
+            "pre_run_message": t.pre_run_message or "",
+            "description": (t.__doc__ or "").strip(),
+        }
+        for tool_name, t in zip(
+            ["lock_commitment_draft", "check_free_ist_slots", "reschedule_commitment"],
+            tools,
+        )
+    ]
+
+
+class BrowserWebSocketAudioInterface(AsyncAudioInterface):
+    """
+    Async audio bridge connecting a browser WebSocket client directly to
+    Sarvam Voice Agents (`AsyncSamvaadAgent`).
+    """
+
+    def __init__(self, send_json: Callable[[Dict[str, Any]], Awaitable[None]]) -> None:
+        self._send_json = send_json
+        self._input_callback: Optional[Callable[[bytes], Awaitable[None]]] = None
+        self.active = False
+
+    async def start(self, input_callback: Callable[[bytes], Awaitable[None]]) -> None:
+        self._input_callback = input_callback
+        self.active = True
+
+    async def stop(self) -> None:
+        self.active = False
+        self._input_callback = None
+
+    async def push_audio(self, audio_bytes: bytes) -> None:
+        if self.active and self._input_callback and audio_bytes:
+            await self._input_callback(audio_bytes)
+
+    async def output(self, audio: bytes, sample_rate: Optional[int] = None) -> None:
+        if not audio:
+            return
+        await self._send_json(
+            {
+                "type": "audio",
+                "audio_base64": base64.b64encode(audio).decode("ascii"),
+                "sample_rate": sample_rate or 16000,
+                "format": "pcm",
+            }
+        )
+
+    async def interrupt(self) -> None:
+        await self._send_json({"type": "interrupt"})
+
+
+def create_samvaad_voice_agent(
+    audio_interface: AsyncAudioInterface,
+    user_identifier: str = "pakka_solo_builder",
+    text_callback: Optional[Callable[[Any], Awaitable[None]]] = None,
+    transcript_callback: Optional[Callable[[Any], Awaitable[None]]] = None,
+    event_callback: Optional[Callable[[Any], Awaitable[None]]] = None,
+) -> Optional[AsyncSamvaadAgent]:
+    """
+    Instantiate a real `AsyncSamvaadAgent` bound to `BrowserWebSocketAudioInterface`
+    when Samvaad workspace IDs and `SARVAM_API_KEY` are configured.
+    """
+    if not (
+        settings.sarvam_api_key
+        and settings.sarvam_voice_agent_app_id
+        and settings.sarvam_voice_agent_org_id
+        and settings.sarvam_voice_agent_workspace_id
+    ):
+        return None
+
+    cfg = InteractionConfig(
+        user_identifier_type=UserIdentifierType.CUSTOM,
+        user_identifier=user_identifier,
+        org_id=settings.sarvam_voice_agent_org_id,
+        workspace_id=settings.sarvam_voice_agent_workspace_id,
+        app_id=settings.sarvam_voice_agent_app_id,
+    )
+    return AsyncSamvaadAgent(
+        api_key=SecretStr(settings.sarvam_api_key),
+        config=cfg,
+        audio_interface=audio_interface,
+        text_callback=text_callback,
+        transcript_callback=transcript_callback,
+        event_callback=event_callback,
+    )
 
 
 def build_samvaad_config() -> Dict[str, Any]:
@@ -24,12 +174,10 @@ def build_samvaad_config() -> Dict[str, Any]:
         "sdk": "sarvam-conv-ai-sdk",
         "samvaad_configured": has_app,
         "app_id": settings.sarvam_voice_agent_app_id or None,
+        "tools": get_voice_agent_tool_schemas(),
     }
     if has_app:
         try:
-            from sarvam_conv_ai_sdk import InteractionConfig
-            from sarvam_conv_ai_sdk.messages.types import UserIdentifierType
-
             cfg = InteractionConfig(
                 user_identifier_type=UserIdentifierType.CUSTOM,
                 user_identifier="pakka_solo_builder",
@@ -66,7 +214,6 @@ def start_circuit_breaker_session(
         "Give me 60 seconds and 2 rough lines, and I will hand a clean draft straight to Cowork."
     )
 
-    # Generate spoken callout (try Content Studio cloned voice first, then Bulbul)
     audio_res = synthesize_cloned_nudge(opening_line, language_code=language_code)
     if not audio_res.get("audio_base64"):
         audio_res = synthesize_speech(opening_line, language_code=language_code)

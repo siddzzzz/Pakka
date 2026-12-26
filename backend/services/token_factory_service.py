@@ -9,6 +9,7 @@ from openai import OpenAI
 
 from backend.config import settings
 from backend.db import now_ist_iso
+from backend.services.prism_service import evaluate_sincerity
 from backend.services.telemetry import log_telemetry
 
 _LAST_BENCHMARK: Dict[str, Any] | None = None
@@ -118,6 +119,55 @@ def verify_with_token_factory(
     }
     _LAST_BENCHMARK = payload
     return payload
+
+
+def run_prism_vs_token_factory_race(utterance: str) -> Dict[str, Any]:
+    """
+    Side-by-side latency & verdict race:
+    Sarvam Prism (dedicated Decisions API) vs Token Factory open-weight LLMs
+    (`qwen38-27b`, `gemma4`, `deepseekv4.1-flash-1214`).
+    """
+    global _LAST_BENCHMARK
+    text = (utterance or "").strip()
+
+    t0 = time.perf_counter()
+    prism_res = evaluate_sincerity(quote=text, context=text)
+    prism_ms = max(1, int((time.perf_counter() - t0) * 1000))
+    prism_scores = prism_res.get("scores", {"hard": 0.0, "soft": 0.0, "filler": 1.0})
+    prism_cls = prism_res.get("classification", "soft")
+    prism_conf = float(prism_scores.get(prism_cls, prism_res.get("sincerity_prob", 0.0)))
+
+    tf_payload = verify_with_token_factory(transcript=text, commitment_title="Prism vs Token Factory Race")
+    tf_models = tf_payload.get("models", [])
+    ok_tf_latencies = [m["latency_ms"] for m in tf_models if m.get("status") == "ok" and m.get("latency_ms", 0) > 0]
+    avg_tf_ms = int(sum(ok_tf_latencies) / len(ok_tf_latencies)) if ok_tf_latencies else 0
+    speedup = round(avg_tf_ms / prism_ms, 2) if (avg_tf_ms > 0 and prism_ms > 0) else 1.0
+
+    prism_entry = {
+        "model": settings.sarvam_prism_model,
+        "provider": "Sarvam Prism (Decisions API)",
+        "classification": prism_cls,
+        "confidence": round(prism_conf, 3),
+        "scores": prism_scores,
+        "latency_ms": prism_ms,
+        "status": "ok",
+    }
+
+    race_result = {
+        "timestamp_ist": now_ist_iso(),
+        "utterance": text,
+        "prism": prism_entry,
+        "token_factory_models": tf_models,
+        "avg_token_factory_ms": avg_tf_ms,
+        "speedup_multiplier": speedup,
+        "agreement": tf_payload.get("agreement", ""),
+        "winner": (
+            f"Sarvam Prism is {speedup}x faster" if speedup > 1.05 else "Token Factory avg matched Prism"
+        ),
+        "models": [prism_entry, *tf_models],
+    }
+    _LAST_BENCHMARK = race_result
+    return race_result
 
 
 def get_latest_benchmark() -> Dict[str, Any]:

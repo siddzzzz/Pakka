@@ -1,8 +1,23 @@
-import { CheckCircle2, ChevronDown, Loader2, Mail, Mic, Play, RefreshCw, Square, Volume2 } from 'lucide-react'
+import { CheckCircle2, ChevronDown, Gauge, Loader2, Mail, Mic, Play, RefreshCw, Square, Volume2, Wrench } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import type { DebriefResponse, EmailScanResult, EmailStatus, LanguageInfo, TelemetrySummary } from '../types'
+import type {
+  CoworkRunResult,
+  DebriefResponse,
+  EmailScanResult,
+  EmailStatus,
+  LanguageInfo,
+  RaceResult,
+  TelemetrySummary,
+} from '../types'
 import { encodeWavFromChunks, playBase64Audio } from '../utils/audio'
+
+const RACE_SAMPLES = [
+  'Haan yaar pakka, kabhi milte hain jaldi.',
+  'Aaj shaam 6 baje tak Rohan ko pitch deck bhej dunga.',
+  'Shayad weekend pe gym jaane ka try karunga.',
+  'Done boss, dekhte hain kya hota hai.',
+]
 
 interface Props {
   telemetry: TelemetrySummary | null
@@ -33,6 +48,17 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
   const [scanningEmail, setScanningEmail] = useState(false)
   const [scanResult, setScanResult] = useState<EmailScanResult | null>(null)
   const [scanErr, setScanErr] = useState<string | null>(null)
+
+  // Prism vs Token Factory Speed Race state
+  const [raceInput, setRaceInput] = useState(RACE_SAMPLES[0])
+  const [racing, setRacing] = useState(false)
+  const [raceResult, setRaceResult] = useState<RaceResult | null>(null)
+  const [raceErr, setRaceErr] = useState<string | null>(null)
+
+  // Cowork Managed Agent smoke test state
+  const [coworkTesting, setCoworkTesting] = useState(false)
+  const [coworkResult, setCoworkResult] = useState<CoworkRunResult | null>(null)
+  const [coworkErr, setCoworkErr] = useState<string | null>(null)
 
   const streamRef = useRef<MediaStream | null>(null)
   const ctxRef = useRef<AudioContext | null>(null)
@@ -67,6 +93,38 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
       setScanErr(err instanceof Error ? err.message : 'Email scan failed')
     } finally {
       setScanningEmail(false)
+    }
+  }
+
+  async function handleRaceModels() {
+    if (!raceInput.trim()) return
+    setRacing(true)
+    setRaceErr(null)
+    try {
+      const res = await api.raceModels(raceInput.trim())
+      setRaceResult(res)
+      onRefresh()
+    } catch (err) {
+      setRaceErr(err instanceof Error ? err.message : 'Speed race failed')
+    } finally {
+      setRacing(false)
+    }
+  }
+
+  async function handleTestCowork() {
+    setCoworkTesting(true)
+    setCoworkErr(null)
+    try {
+      const res = await api.runCoworkAgent(
+        'Commitment: Pay BESCOM electricity bill Rs 2450 by tomorrow 6 PM IST. Build a ready-to-send note, safe UPI intent if helpful, and 3-step micro-checklist.',
+        'BESCOM electricity bill',
+      )
+      setCoworkResult(res)
+      onRefresh()
+    } catch (err) {
+      setCoworkErr(err instanceof Error ? err.message : 'Cowork agent test failed')
+    } finally {
+      setCoworkTesting(false)
     }
   }
 
@@ -385,7 +443,114 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
         )}
       </section>
 
-      {/* Card 4: Under the Hood (Sarvam AI Stack) */}
+      {/* Card 4: Prism vs. Token Factory Speed Race */}
+      <section className="animate-slide-up rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold text-[#18181B]">
+              <Gauge className="h-3.5 w-3.5" /> Live Benchmark
+            </div>
+            <h2 className="mt-2 text-base font-bold tracking-tight text-[#18181B]">
+              Prism vs. Token Factory Speed Race
+            </h2>
+            <p className="mt-0.5 text-xs text-[#71717A]">
+              Race Sarvam Prism (Decisions API) against open-weight LLMs on Token Factory on any Hinglish line.
+            </p>
+          </div>
+          {raceResult && (
+            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
+              {raceResult.speedup_multiplier > 1.05
+                ? `${raceResult.speedup_multiplier}× faster (Prism)`
+                : 'Latency parity'}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {RACE_SAMPLES.map((sample) => (
+            <button
+              key={sample}
+              type="button"
+              onClick={() => setRaceInput(sample)}
+              className={`rounded-full border px-2.5 py-1 text-[11px] transition ${
+                raceInput === sample
+                  ? 'border-[#18181B] bg-[#18181B] font-semibold text-white'
+                  : 'border-[#EAE7E1] bg-[#FAF9F6] text-[#52525B] hover:border-zinc-300'
+              }`}
+            >
+              {sample.length > 34 ? `${sample.slice(0, 34)}…` : sample}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+          <input
+            value={raceInput}
+            onChange={(e) => setRaceInput(e.target.value)}
+            placeholder="Type any Hinglish sentence to race…"
+            className="flex-1 rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-4 py-2 text-xs text-[#18181B] outline-none focus:border-[#18181B]"
+          />
+          <button
+            onClick={handleRaceModels}
+            disabled={racing || !raceInput.trim()}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#18181B] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-zinc-800 active:scale-95 disabled:opacity-50"
+          >
+            {racing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Gauge className="h-3.5 w-3.5" />}
+            {racing ? 'Racing…' : 'Race Models'}
+          </button>
+        </div>
+
+        {raceErr && <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{raceErr}</div>}
+
+        {raceResult && (() => {
+          const allRows = [raceResult.prism, ...raceResult.token_factory_models]
+          const maxMs = Math.max(100, ...allRows.map((r) => r.latency_ms || 0))
+          return (
+            <div className="mt-4 space-y-2.5 border-t border-[#F0EDE8] pt-3">
+              {allRows.map((row, idx) => {
+                const isPrism = idx === 0
+                const pct = Math.max(6, Math.round(((row.latency_ms || 0) / maxMs) * 100))
+                return (
+                  <div key={`${row.model}-${idx}`} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate font-semibold text-[#18181B]">{row.model}</span>
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            row.classification === 'hard'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : row.classification === 'soft'
+                                ? 'bg-amber-50 text-amber-700'
+                                : row.classification === 'filler'
+                                  ? 'bg-zinc-100 text-zinc-600'
+                                  : 'bg-rose-50 text-rose-700'
+                          }`}
+                        >
+                          {row.classification}
+                        </span>
+                      </div>
+                      <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-[#52525B]">
+                        {row.latency_ms}ms
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#F0EDE8]">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          isPrism ? 'bg-emerald-500' : row.status === 'ok' ? 'bg-zinc-500' : 'bg-rose-300'
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                )
+              })}
+              <p className="pt-1 text-[11px] text-[#71717A]">{raceResult.agreement}</p>
+            </div>
+          )
+        })()}
+      </section>
+
+      {/* Card 5: Under the Hood (Sarvam AI Stack) */}
       <section className="overflow-hidden rounded-3xl border border-[#EAE7E1] bg-white shadow-soft">
         <div className="flex items-center justify-between gap-3 px-5 py-4">
           <button onClick={() => setShowTech((v) => !v)} className="flex flex-1 items-center justify-between text-left">
@@ -402,6 +567,15 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
             />
           </button>
           <button
+            onClick={handleTestCowork}
+            disabled={coworkTesting}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-1.5 text-[11px] font-semibold text-[#18181B] transition hover:border-zinc-300 active:scale-95 disabled:opacity-50"
+            title="Run Pakka's Sarvam Cowork Managed Agent live"
+          >
+            {coworkTesting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wrench className="h-3 w-3" />}
+            {coworkTesting ? 'Running…' : 'Test Cowork Agent'}
+          </button>
+          <button
             onClick={onRefresh}
             className="flex h-8 w-8 items-center justify-center rounded-full border border-[#EAE7E1] text-[#71717A] transition hover:text-[#18181B] active:scale-90"
             title="Refresh stats"
@@ -409,6 +583,22 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
         </div>
+
+        {coworkErr && <div className="mx-5 mb-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{coworkErr}</div>}
+        {coworkResult && (
+          <div className="mx-5 mb-4 space-y-1.5 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-emerald-900">
+                {coworkResult.agent_name} · {coworkResult.engine}
+              </span>
+              <span className="font-mono text-[10px] text-emerald-700">{coworkResult.latency_ms}ms</span>
+            </div>
+            <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-[#27272A]">{coworkResult.output}</p>
+            <div className="text-[10px] text-[#71717A]">
+              Tools: {coworkResult.tools.join(', ')}
+            </div>
+          </div>
+        )}
 
         {showTech && telemetry && (
           <div className="space-y-3 border-t border-[#F0EDE8] bg-[#FAF9F6]/60 p-4">

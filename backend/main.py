@@ -35,9 +35,15 @@ from backend.schemas import (
 )
 from backend.services.action_agent_service import research_and_prepare_task
 from backend.services.assistant_service import answer_schedule_question, resolve_commitment_conflict
-from backend.services.clone_service import get_active_voice_id, register_cloned_voice, synthesize_cloned_nudge
+from backend.services.clone_service import (
+    get_active_voice_id,
+    list_cloned_voices,
+    register_cloned_voice,
+    start_content_studio_dub,
+    synthesize_cloned_nudge,
+)
 from backend.services.email_service import get_email_status, scan_and_schedule_emails
-from backend.services.cowork_service import generate_first_mile_pack
+from backend.services.cowork_service import generate_first_mile_pack, run_cowork_managed_agent
 from backend.services.demo_service import DEMO_SCENARIOS
 from backend.services.doc_service import parse_document_bytes
 from backend.services.llm_service import generate_debrief_script
@@ -45,10 +51,20 @@ from backend.services.pipeline import is_protected_commitment, process_utterance
 from backend.services.prism_service import evaluate_deferral_risk
 from backend.services.stt_service import transcribe_ephemeral
 from backend.services.telemetry import get_telemetry_summary
-from backend.services.token_factory_service import get_latest_benchmark, verify_with_token_factory
+from backend.services.token_factory_service import (
+    get_latest_benchmark,
+    run_prism_vs_token_factory_race,
+    verify_with_token_factory,
+)
 from backend.services.translate_service import translate_text
 from backend.services.tts_service import synthesize_speech
-from backend.services.voice_agent_service import respond_circuit_breaker, start_circuit_breaker_session
+from backend.services.voice_agent_service import (
+    BrowserWebSocketAudioInterface,
+    create_samvaad_voice_agent,
+    get_voice_agent_tool_schemas,
+    respond_circuit_breaker,
+    start_circuit_breaker_session,
+)
 
 
 class ConnectionManager:
@@ -627,9 +643,123 @@ def benchmark_verify(payload: VerifyRequest, db: Session = Depends(get_db)):
     return verify_with_token_factory(transcript=transcript, commitment_title=title)
 
 
+@app.post("/api/cowork/run")
+def cowork_run(payload: Dict[str, Any]):
+    prompt = str(payload.get("prompt") or "").strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="prompt is required")
+    title = str(payload.get("title") or prompt[:60]).strip()
+    return run_cowork_managed_agent(prompt=prompt, title=title)
+
+
+@app.get("/api/content-studio/voices")
+def content_studio_voices(limit: int = 10):
+    return list_cloned_voices(limit=limit)
+
+
+@app.post("/api/content-studio/dub")
+async def content_studio_dub(
+    file: UploadFile = File(...),
+    source_language_code: str = Form("hi-IN"),
+    target_language_codes: str = Form("ta-IN"),
+    job_name: str = Form("pakka-debrief-dub"),
+):
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty audio file")
+    targets = [t.strip() for t in target_language_codes.split(",") if t.strip()] or ["ta-IN"]
+    try:
+        return start_content_studio_dub(
+            audio_bytes=raw,
+            source_language_code=source_language_code,
+            target_language_codes=targets,
+            job_name=job_name,
+            content_type=file.content_type or "audio/wav",
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Content Studio dubbing failed: {exc}") from exc
+    finally:
+        del raw
+
+
+@app.post("/api/benchmark/race")
+def benchmark_race(payload: Dict[str, Any]):
+    text = str(payload.get("text") or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="text is required")
+    return run_prism_vs_token_factory_race(text)
+
+
 @app.get("/api/benchmark/latest")
 def benchmark_latest():
     return get_latest_benchmark()
+
+
+@app.websocket("/ws/voice-agent/{commitment_id}")
+async def websocket_voice_agent(ws: WebSocket, commitment_id: str):
+    """
+    Bidirectional Voice Agent WebSocket bridge for the 60-second Circuit Breaker.
+    Connects to Sarvam `AsyncSamvaadAgent` when workspace IDs are configured,
+    otherwise responds with `sarvam-105b-conversations` + Bulbul TTS turns.
+    """
+    await ws.accept()
+    db = SessionLocal()
+    try:
+        c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+        if not c:
+            await ws.send_json({"type": "error", "detail": "Commitment not found"})
+            await ws.close(code=1008)
+            return
+
+        audio_if = BrowserWebSocketAudioInterface(send_json=ws.send_json)
+        samvaad_agent = create_samvaad_voice_agent(
+            audio_interface=audio_if,
+            user_identifier=f"pakka_{commitment_id}",
+            text_callback=lambda msg: ws.send_json({"type": "text", "data": str(msg)}),
+            transcript_callback=lambda msg: ws.send_json({"type": "transcript", "data": str(msg)}),
+            event_callback=lambda msg: ws.send_json({"type": "event", "data": str(msg)}),
+        )
+        mode = "samvaad_live" if samvaad_agent is not None else "browser_conversation_fallback"
+        await ws.send_json(
+            {
+                "type": "ready",
+                "mode": mode,
+                "commitment_id": commitment_id,
+                "title": c.title,
+                "tools": get_voice_agent_tool_schemas(),
+            }
+        )
+
+        if samvaad_agent is not None:
+            try:
+                await samvaad_agent.start()
+            except Exception as exc:
+                mode = "browser_conversation_fallback"
+                samvaad_agent = None
+                await ws.send_json({"type": "notice", "detail": f"Samvaad fallback active: {exc}"})
+
+        while True:
+            raw_msg = await ws.receive_text()
+            data = json.loads(raw_msg)
+            msg_type = data.get("type")
+            if msg_type == "audio" and samvaad_agent is not None and data.get("audio_base64"):
+                import base64
+
+                await audio_if.push_audio(base64.b64decode(data["audio_base64"]))
+            elif msg_type == "text":
+                user_text = str(data.get("text") or "").strip()
+                lang = str(data.get("language_code") or "hi-IN")
+                if user_text:
+                    reply = respond_circuit_breaker(c.title, user_text, language_code=lang)
+                    await ws.send_json({"type": "turn", **reply})
+            elif msg_type == "close":
+                break
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        db.close()
 
 
 @app.websocket("/ws/events")

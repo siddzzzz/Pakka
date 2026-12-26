@@ -27,7 +27,45 @@ Most AI agents aim to do *everything* for you — which quietly makes people mor
 - **First-Mile Action Packs (`Cowork` + `Mayura`):** Every locked task gets a ready-to-send WhatsApp/email draft, 3-step micro-checklist, Google Calendar link, `.ics` download, and 1-tap translation across **10 Indian languages + English**.
 - **60-Second Circuit Breaker (`Voice Agents`):** Deferring a task twice blocks rescheduling and launches a focused 60-second spoken reset to break inertia.
 - **9 PM Spoken Debrief & Future-You Voice Clone (`Bulbul` + `Content Studio`):** Play a 30-second nightly summary of what's locked, owed to you, and filtered out — optionally spoken in your own voice from a 10-second sample.
-- **Multi-Model Verification (`Token Factory`):** Double-check any commitment across open-weight models (`Qwen`, `Gemma`, `DeepSeek`).
+- **Multi-Model Verification & Speed Race (`Token Factory`):** Double-check any commitment across open-weight models (`Qwen`, `Gemma`, `DeepSeek`) or race **Sarvam Prism** live against Token Factory right inside **Insights**.
+- **Real Managed Agent (`Cowork`):** Standalone deployable `sarvam-managed-agents` agent (`cowork/pakka_agent.py` & `POST /api/cowork/run`) equipped with `@function_tool` helpers (`format_first_mile_calendar_pack`, `create_safe_upi_intent`).
+- **Real-Time Voice Agent Bridge (`Voice Agents` / Samvaad):** Bidirectional WebSocket bridge (`WS /ws/voice-agent/{commitment_id}`) using `AsyncSamvaadAgent`, `BrowserWebSocketAudioInterface`, and 3 `SarvamTool` classes (`lock_commitment_draft`, `check_free_ist_slots`, `reschedule_commitment`).
+- **Voice Library & Dubbing Pipeline (`Content Studio`):** List voices (`GET /api/content-studio/voices`), clone a 10s sample (`POST /api/voice-clone/register`), and start RAM-only audio dubbing jobs (`POST /api/content-studio/dub`).
+
+---
+
+## Live Benchmark: Sarvam Prism vs. Token Factory
+
+Measured live on `"Haan yaar pakka, kabhi milte hain jaldi."` (classic Indian polite filler) via `POST /api/benchmark/race`:
+
+| Model | Engine | Predicted | Latency |
+|---|---|---|---|
+| **`sarvam-prism`** | Sarvam Prism (Decisions API) | **`filler` (92.9% conf)** | **`123 ms`** (`116 ms` raw gate) |
+| `qwen38-27b` | Token Factory | `soft` (70%) | `2,141 ms` |
+| `gemma4` | Token Factory | `soft` (95%) | `363 ms` |
+| `deepseekv4.1-flash-1214` | Token Factory | `soft` (70%) | `1,169 ms` |
+
+**Result:** Dedicated **Sarvam Prism** ran **~9.95× faster** than the Token Factory LLM average (`1,224 ms`) *and* nailed the culturally nuanced Hinglish filler classification (`filler` at `92.9%`) where general LLMs hedged to `soft`.
+
+Run the full 12-case Hinglish benchmark anytime:
+
+```bash
+python scripts/pakka_bench.py
+```
+
+Results save to `benchmarks/pakka_bench_latest.json`.
+
+---
+
+## Run the Standalone Cowork Agent & Tests
+
+```bash
+# Run Pakka's Sarvam Cowork Managed Agent directly (calls @function_tool helpers)
+python cowork/pakka_agent.py "Pay BESCOM electricity bill Rs 2450 by tomorrow 6 PM IST"
+
+# Run the offline unit test suite
+python -m unittest tests/test_pakka_core.py -v
+```
 
 ---
 
@@ -118,13 +156,13 @@ Open **`http://localhost:5199`** in your browser. *(Vite automatically proxies `
 | 2 | **Sarvam Prism** | Dual calibrated probability gates (Sincerity & Deferral Risk) | `backend/services/prism_service.py` |
 | 3 | **Dictate** | Default RAM-only Hinglish/English ambient STT | `backend/services/stt_service.py` |
 | 4 | **Saaras** | Regional 10-language speech-to-text & translation (`saaras:v4`) | `backend/services/stt_service.py` |
-| 5 | **Cowork** | Managed Agents SDK (`sarvam-managed-agents`) First-Mile Action Packs | `backend/services/cowork_service.py` |
-| 6 | **Voice Agents** | 60-second Circuit Breaker coaching (`sarvam-conv-ai-sdk`) | `backend/services/voice_agent_service.py` |
+| 5 | **Cowork** | Managed Agents SDK (`sarvam-managed-agents`) with `@function_tool` calendar/UPI helpers (`POST /api/cowork/run`) | `backend/services/cowork_service.py`, `cowork/pakka_agent.py` |
+| 6 | **Voice Agents** | 60-second Circuit Breaker coaching (`AsyncSamvaadAgent` + `WS /ws/voice-agent/{commitment_id}` + 3 `SarvamTool`s) | `backend/services/voice_agent_service.py` |
 | 7 | **Document AI** | PDF/image notice parsing with Sarvam Vision | `backend/services/doc_service.py` |
 | 8 | **Mayura / Translate** | Draft & debrief translation across 10 Indian languages | `backend/services/translate_service.py` |
 | 9 | **Bulbul** | Spoken 9 PM daily debrief & voice reminders (`bulbul:v3`) | `backend/services/tts_service.py` |
-| 10 | **Content Studio** | 10-second instant voice cloning for Future-You nudges | `backend/services/clone_service.py` |
-| 11 | **Token Factory** | Multi-model cross-verification (`Qwen`, `Gemma`, `DeepSeek`) | `backend/services/token_factory_service.py` |
+| 10 | **Content Studio** | 10s voice clone, voice library (`GET /api/content-studio/voices`) & RAM-only dubbing (`POST /api/content-studio/dub`) | `backend/services/clone_service.py` |
+| 11 | **Token Factory** | Multi-model cross-verification & **Prism vs. Token Factory Speed Race** (`POST /api/benchmark/race`) | `backend/services/token_factory_service.py` |
 
 ---
 
@@ -133,21 +171,44 @@ Open **`http://localhost:5199`** in your browser. *(Vite automatically proxies `
 ```
 Pakka/
 ├── .env.example                 # Environment variable template (copy to .env)
+├── render.yaml                  # Render backend deployment blueprint
 ├── requirements.txt             # Python dependencies (including official Sarvam SDKs)
+├── cowork/
+│   └── pakka_agent.py           # Standalone Sarvam Cowork Managed Agent CLI runner
+├── scripts/
+│   └── pakka_bench.py           # 12-case Prism vs. Token Factory Hinglish benchmark
+├── tests/
+│   └── test_pakka_core.py       # Offline unit test suite
 ├── backend/
 │   ├── config.py                # Settings, 10-language map & 11-product catalog
-│   ├── db.py                    # SQLite schema (utterances, commitments, summaries, telemetry)
-│   ├── main.py                  # FastAPI REST endpoints, reminder loop & /ws/events
+│   ├── db.py                    # SQLite schema (utterances, commitments, summaries, notes, telemetry)
+│   ├── main.py                  # FastAPI REST endpoints, reminder loop, /ws/events & /ws/voice-agent
 │   ├── schemas.py               # Pydantic v2 models
 │   └── services/                # Modular wrappers for all 11 Sarvam AI products
 └── frontend/
+    ├── vercel.json              # Vercel SPA fallback rewrite config
     ├── vite.config.ts           # Dev server on :5199 proxying /api & /ws -> :8765
     └── src/
         ├── App.tsx              # Pause-aware VAD mic engine, WebSocket & app state
-        ├── api.ts               # Typed REST client
+        ├── api.ts               # Typed REST client (supports VITE_API_BASE)
         ├── utils/audio.ts       # Pure in-browser 16kHz WAV encoder
-        └── components/          # Today, Calendar (overlap grid), Insights, modals
+        └── components/          # Today, Calendar (overlap grid), Insights (Speed Race), modals
 ```
+
+---
+
+## Deploying to Production (Render + Vercel)
+
+### 1. Backend on Render (`render.yaml`)
+1. Push this repo to GitHub and create a new **Blueprint** on [Render](https://render.com/).
+2. Render automatically reads `render.yaml` (`pip install -r requirements.txt` and `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`).
+3. Set `SARVAM_API_KEY` (and optional `GMAIL_IMAP_USER` / `GMAIL_IMAP_APP_PASSWORD`) in Render's Environment tab.
+4. Update `PAKKA_CORS_ORIGINS` to your deployed Vercel frontend URL.
+
+### 2. Frontend on Vercel (`frontend/vercel.json`)
+1. Import the repo on [Vercel](https://vercel.com/) with **Root Directory** set to `frontend`.
+2. Add environment variable `VITE_API_BASE` pointing to your Render backend URL (e.g. `https://pakka-api.onrender.com`, no trailing slash).
+3. Deploy — `frontend/vercel.json` handles SPA routing, and WebSockets automatically switch to `wss://`.
 
 ---
 

@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: pakka-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: PAKKA_APP_ENV
+        value: production
+      - key: PAKKA_TIMEZONE
+        value: Asia/Kolkata
+      - key: PAKKA_CORS_ORIGINS
+        value: https://pakka.vercel.app
+      - key: SARVAM_LLM_MODEL
+        value: sarvam-105b-conversations
+      - key: GMAIL_IMAP_USER
+        sync: false
+      - key: GMAIL_IMAP_APP_PASSWORD
+        sync: false

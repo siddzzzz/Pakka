@@ -192,4 +192,36 @@ export interface BenchmarkResult {
   agreement?: string
 }
 
+export interface RaceModelResult {
+  model: string
+  provider: string
+  classification: string
+  confidence: number
+  latency_ms: number
+  status: string
+  rationale?: string
+  scores?: PrismScores
+}
+
+export interface RaceResult {
+  timestamp_ist: string
+  utterance: string
+  prism: RaceModelResult
+  token_factory_models: RaceModelResult[]
+  avg_token_factory_ms: number
+  speedup_multiplier: number
+  agreement: string
+  winner: string
+}
+
+export interface CoworkRunResult {
+  output: string
+  engine: string
+  agent_name: string
+  tools: string[]
+  latency_ms: number
+  status: string
+  note?: string
+}
+
 export type MicState = 'OFF' | 'LISTENING_SILENCE' | 'SPEECH_ACTIVE' | 'MUTED' | 'FLUSHING'
