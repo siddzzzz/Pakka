@@ -2,7 +2,7 @@ import { Loader2, Play, Volume2, X } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../api'
 import type { DebriefResponse, LanguageInfo } from '../types'
-import { playBase64Audio } from '../utils/audio'
+import { playBase64Audio, stopActiveAudio } from '../utils/audio'
 
 interface Props {
   languages: LanguageInfo[]
@@ -76,6 +76,7 @@ export function EveningDebriefModal({ languages, defaultLang, onClose }: Props) 
               {debrief.audio_base64 && (
                 <audio
                   controls
+                  onPlay={stopActiveAudio}
                   className="w-full"
                   src={`data:${debrief.audio_format === 'mp3' ? 'audio/mpeg' : 'audio/wav'};base64,${debrief.audio_base64}`}
                 />

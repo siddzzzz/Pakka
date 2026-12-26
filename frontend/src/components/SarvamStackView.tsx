@@ -10,7 +10,7 @@ import type {
   RaceResult,
   TelemetrySummary,
 } from '../types'
-import { encodeWavFromChunks, playBase64Audio } from '../utils/audio'
+import { encodeWavFromChunks, playBase64Audio, stopActiveAudio } from '../utils/audio'
 
 const RACE_SAMPLES = [
   'Haan yaar pakka, kabhi milte hain jaldi.',
@@ -296,6 +296,7 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
             {debrief.audio_base64 && (
               <audio
                 controls
+                onPlay={stopActiveAudio}
                 className="w-full"
                 src={`data:${debrief.audio_format === 'mp3' ? 'audio/mpeg' : 'audio/wav'};base64,${debrief.audio_base64}`}
               />

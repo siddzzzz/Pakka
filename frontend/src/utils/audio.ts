@@ -72,11 +72,65 @@ function writeString(view: DataView, offset: number, str: string) {
   }
 }
 
-export function playBase64Audio(base64: string, format = 'wav'): HTMLAudioElement {
+let activeAudio: HTMLAudioElement | null = null
+let lastSignature = ''
+let lastPlayedAt = 0
+
+export function stopActiveAudio(): void {
+  if (activeAudio) {
+    try {
+      activeAudio.pause()
+      activeAudio.currentTime = 0
+    } catch {
+      // ignore
+    }
+    activeAudio = null
+  }
+}
+
+export function playBase64Audio(
+  base64: string,
+  format = 'wav',
+  options?: { force?: boolean },
+): HTMLAudioElement | null {
+  if (!base64) return null
+
+  const signature = `${format}:${base64.length}:${base64.slice(0, 64)}:${base64.slice(-64)}`
+  const now = Date.now()
+
+  // Prevent duplicate playback when the same event arrives from both WebSocket and REST
+  if (!options?.force && signature === lastSignature && now - lastPlayedAt < 2500) {
+    return activeAudio
+  }
+
+  // Stop any currently playing audio so two clips never overlap
+  stopActiveAudio()
+
+  // Also pause any inline <audio> players on the page
+  if (typeof document !== 'undefined') {
+    document.querySelectorAll('audio').forEach((el) => {
+      try {
+        el.pause()
+      } catch {
+        // ignore
+      }
+    })
+  }
+
   const mime = format === 'mp3' ? 'audio/mpeg' : 'audio/wav'
   const audio = new Audio(`data:${mime};base64,${base64}`)
+  activeAudio = audio
+  lastSignature = signature
+  lastPlayedAt = now
+
+  const cleanup = () => {
+    if (activeAudio === audio) activeAudio = null
+  }
+  audio.addEventListener('ended', cleanup, { once: true })
+  audio.addEventListener('error', cleanup, { once: true })
+
   audio.play().catch(() => {
-    // autoplay may be blocked until user gesture
+    cleanup()
   })
   return audio
 }

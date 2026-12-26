@@ -93,7 +93,7 @@ export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdat
             <p className="text-sm leading-relaxed text-[#27272A]">{openingLine}</p>
             {audioB64 && (
               <button
-                onClick={() => playBase64Audio(audioB64, audioFmt)}
+                onClick={() => playBase64Audio(audioB64, audioFmt, { force: true })}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-rose-600 shadow-sm hover:bg-rose-50"
                 title="Replay voice nudge"
               >
