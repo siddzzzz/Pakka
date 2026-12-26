@@ -104,6 +104,7 @@ export interface AssistantReply {
   tomorrow_free_slots: FreeSlot[]
   audio_base64: string | null
   audio_format: string
+  research_pack?: ResearchPack | null
 }
 
 export interface IngestResponse {

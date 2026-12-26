@@ -8,6 +8,7 @@ from typing import Any, Dict, List
 from sqlalchemy.orm import Session
 
 from backend.db import Commitment, UtteranceLog, now_ist_iso
+from backend.services.action_agent_service import research_and_prepare_task
 from backend.services.assistant_service import answer_schedule_question
 from backend.services.cowork_service import build_calendar_and_wa_links, generate_first_mile_pack
 from backend.services.llm_service import extract_commitments, force_extract_commitments
@@ -25,6 +26,13 @@ PROTECTED_KEYWORDS = (
 def is_protected_commitment(title: str) -> bool:
     low = (title or "").lower()
     return any(k in low for k in PROTECTED_KEYWORDS)
+
+
+def is_prep_request(text: str) -> bool:
+    low = (text or "").lower()
+    verbs = ("prep", "prepare", "research", "guide", "document", "brief", "doc", "notes", "help me with", "taiyari", "तैयारी", "बना दो", "बना दे")
+    topics = ("interview", "इंटरव्यू", "bill", "passport", "visa", "tax", "itr", "exam", "rent")
+    return any(v in low for v in verbs) and any(t in low for t in topics)
 
 
 def _fmt_time_short(due_iso: str | None) -> str:
@@ -157,6 +165,48 @@ def process_utterance(
 
     utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
     assistant_reply = None
+
+    # Active Agent Prep trigger: if the user directly asks to prep/research (e.g. "make an interview prep doc for Razorpay")
+    # run Research & Prep immediately and return it inside assistant_reply (spoken via Bulbul!).
+    if is_prep_request(clean):
+        pack = research_and_prepare_task(title=clean[:90], counterparty=None, due_iso=None, draft_text=clean)
+        answer_msg = (
+            f"Maine iske liye prep brief ready kar diya hai — neeche dekh ya download kar sakte ho!"
+            if detected_lang == "hi-IN"
+            else "I've prepared your brief and action checklist — view or download it right below!"
+        )
+        tts = synthesize_speech(answer_msg, language_code=detected_lang)
+        assistant_reply = {
+            "question": clean,
+            "answer": answer_msg,
+            "today_free_slots": [],
+            "tomorrow_free_slots": [],
+            "audio_base64": tts.get("audio_base64"),
+            "audio_format": tts.get("format", "wav"),
+            "research_pack": pack,
+        }
+        utt = UtteranceLog(
+            id=utterance_id,
+            timestamp_ist=now_iso,
+            source_type=source_type,
+            stt_engine=stt_engine,
+            detected_lang=detected_lang,
+            transcript_text=clean,
+            audio_purged=audio_purged,
+            classification="question",
+            prism_scores_json=json.dumps({"hard": 0.9, "soft": 0.05, "filler": 0.05}),
+        )
+        db.add(utt)
+        db.commit()
+        db.refresh(utt)
+        return {
+            "utterance": serialize_utterance(utt),
+            "commitments": [],
+            "audio_purged": True,
+            "bytes_saved": 0,
+            "events_emitted": [],
+            "assistant_reply": assistant_reply,
+        }
 
     # Personal Assistant mode: answer schedule / free-time questions directly and speak via Bulbul
     if conv_type == "question" and not extracted:

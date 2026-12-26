@@ -1,4 +1,4 @@
-import { ArrowUp, Loader2, Mic, Paperclip, Pause, Play, ShieldCheck, Square, Volume2, X } from 'lucide-react'
+import { ArrowUp, Download, ExternalLink, Loader2, Mic, Paperclip, Pause, Play, ShieldCheck, Square, Volume2, Wallet, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { AssistantReply, MicState } from '../types'
 
@@ -19,9 +19,9 @@ interface Props {
 
 const QUICK_CHIPS = [
   { label: 'Free time?', text: 'Kal mera kaunsa time free hai?' },
-  { label: 'Casual chat', text: 'Yaar aaj Bangalore mein traffic bahut tha, chai peete hain.' },
-  { label: 'Polite filler', text: 'Haan yaar pakka, kabhi milte hain jaldi.' },
+  { label: 'Interview prep', text: 'Prepare an interview prep doc for my Razorpay Backend Intern interview.' },
   { label: 'Mid-chat promise', text: 'Match mast tha yaar, waise kal subah 10 baje electricity bill bharna hai, dinner mein kya khayein?' },
+  { label: 'Polite filler', text: 'Haan yaar pakka, kabhi milte hain jaldi.' },
 ]
 
 export function AmbientCapture({
@@ -209,6 +209,67 @@ export function AmbientCapture({
               <p className="mt-1 text-sm font-medium leading-relaxed text-[#18181B]">
                 {assistantReply.answer}
               </p>
+              {assistantReply.research_pack && (() => {
+                const rp = assistantReply.research_pack
+                return (
+                  <div className="mt-3 space-y-2 rounded-xl border border-emerald-200 bg-white p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                        {rp.category.replace('_', ' ')}
+                      </span>
+                      {rp.prep_doc_markdown && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const blob = new Blob([rp.prep_doc_markdown || ''], { type: 'text/markdown' })
+                            const url = URL.createObjectURL(blob)
+                            const a = document.createElement('a')
+                            a.href = url
+                            a.download = 'pakka-interview-prep.md'
+                            a.click()
+                            URL.revokeObjectURL(url)
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <Download className="h-3 w-3" /> Download .md
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs leading-relaxed text-[#52525B]">{rp.summary}</p>
+                    <ol className="list-decimal space-y-1 pl-4 text-xs text-[#27272A]">
+                      {rp.checklist.map((s, i) => (
+                        <li key={i}>{s}</li>
+                      ))}
+                    </ol>
+                    {rp.prep_doc_markdown && (
+                      <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-[#FAF9F6] p-2.5 font-sans text-xs leading-relaxed text-[#27272A]">
+                        {rp.prep_doc_markdown}
+                      </pre>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {rp.upi_link && (
+                        <a
+                          href={rp.upi_link}
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[10px] font-semibold text-white"
+                        >
+                          <Wallet className="h-3 w-3" /> Approve &amp; Pay (UPI)
+                        </a>
+                      )}
+                      {rp.links.map((lk) => (
+                        <a
+                          key={lk.url}
+                          href={lk.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-2.5 py-1 text-[10px] font-semibold text-[#18181B]"
+                        >
+                          <ExternalLink className="h-3 w-3" /> {lk.label}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })()}
               {assistantReply.tomorrow_free_slots.length > 0 && (
                 <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                   <span className="text-[10px] font-semibold text-emerald-700">Free tomorrow:</span>
