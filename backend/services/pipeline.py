@@ -7,7 +7,7 @@ from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
 
-from backend.db import Commitment, UtteranceLog, now_ist_iso
+from backend.db import Commitment, Note, UtteranceLog, now_ist_iso
 from backend.services.action_agent_service import research_and_prepare_task
 from backend.services.assistant_service import answer_schedule_question
 from backend.services.cowork_service import build_calendar_and_wa_links, generate_first_mile_pack
@@ -154,10 +154,41 @@ def process_utterance(
     extraction = extract_commitments(clean, now_iso, open_dicts, recent_context=recent_context)
     if isinstance(extraction, dict):
         extracted = extraction.get("items") or []
+        extracted_notes = extraction.get("notes") or []
+        clarification_q = extraction.get("clarification_question")
         conv_type = str(extraction.get("conversation_type") or "chatter")
     else:
         extracted = extraction or []
+        extracted_notes = []
+        clarification_q = None
         conv_type = "commitment" if extracted else "chatter"
+
+    saved_notes: List[Dict[str, Any]] = []
+    for n in extracted_notes:
+        ntitle = str((n or {}).get("title") or "").strip()
+        ncontent = str((n or {}).get("content") or "").strip()
+        if not ntitle and not ncontent:
+            continue
+        note_row = Note(
+            id=f"note_{uuid.uuid4().hex[:10]}",
+            utterance_id=utterance_id if 'utterance_id' in locals() else None,
+            title=ntitle or ncontent[:60],
+            content=ncontent or ntitle,
+            category=str((n or {}).get("category") or "general"),
+            created_at=now_iso,
+        )
+        db.add(note_row)
+        db.commit()
+        db.refresh(note_row)
+        saved_notes.append(
+            {
+                "id": note_row.id,
+                "title": note_row.title,
+                "content": note_row.content,
+                "category": note_row.category,
+                "created_at": note_row.created_at,
+            }
+        )
 
     best_classification = "none"
     best_scores = {"hard": 0.05, "soft": 0.15, "filler": 0.80}
@@ -236,18 +267,22 @@ def process_utterance(
 
     # Prism sanity check + safety net when 105B returned 0 items
     if not extracted:
-        gate = evaluate_sincerity(clean, clean)
-        best_scores = gate["scores"]
-        if best_scores["hard"] >= 0.45:
-            recovered = force_extract_commitments(clean, now_iso, open_dicts, recent_context=recent_context)
-            if recovered:
-                extracted = recovered
-                conv_type = "commitment"
-        if not extracted:
-            if conv_type == "chatter" and best_scores["hard"] < 0.40:
-                best_classification = "chatter"
-            else:
-                best_classification = gate["classification"]
+        if saved_notes:
+            best_classification = "note"
+            best_scores = {"hard": 0.0, "soft": 0.0, "filler": 0.0}
+        else:
+            gate = evaluate_sincerity(clean, clean)
+            best_scores = gate["scores"]
+            if best_scores["hard"] >= 0.45:
+                recovered = force_extract_commitments(clean, now_iso, open_dicts, recent_context=recent_context)
+                if recovered:
+                    extracted = recovered
+                    conv_type = "commitment"
+            if not extracted:
+                if conv_type == "chatter" and best_scores["hard"] < 0.40:
+                    best_classification = "chatter"
+                else:
+                    best_classification = gate["classification"]
 
     if extracted:
         for item in extracted:
@@ -456,10 +491,46 @@ def process_utterance(
     db.commit()
     db.refresh(utt)
 
+    # Link saved notes to final utterance_id
+    if saved_notes:
+        for sn in saved_notes:
+            row = db.query(Note).filter(Note.id == sn["id"]).first()
+            if row:
+                row.utterance_id = utterance_id
+        db.commit()
+
+    # Deterministic safety net: if a newly created task has no exact clock time (None or midnight 00:00),
+    # proactively ask the user for clarity so scheduling stays sharp!
+    if not clarification_q and created_or_updated and source_type in ("ambient_mic", "manual_text"):
+        missing_time = next(
+            (c for c in created_or_updated if not c.due_iso or "T00:00:00" in c.due_iso),
+            None,
+        )
+        if missing_time:
+            clarification_q = (
+                f"'{missing_time.title}' ke liye exact time ya details batao (kab/kahan), toh sahi set kar doon?"
+                if detected_lang == "hi-IN"
+                else f"What time or details should I set for '{missing_time.title}'?"
+            )
+
+    # If the model detected a missing critical detail (when/where/what/who/company), proactively ask & speak!
+    if clarification_q and source_type in ("ambient_mic", "manual_text"):
+        tts = synthesize_speech(clarification_q, language_code=detected_lang)
+        assistant_reply = {
+            "question": clean,
+            "answer": clarification_q,
+            "today_free_slots": [],
+            "tomorrow_free_slots": [],
+            "audio_base64": tts.get("audio_base64"),
+            "audio_format": tts.get("format", "wav"),
+        }
+
     return {
         "utterance": serialize_utterance(utt),
         "commitments": [serialize_commitment(c) for c in created_or_updated],
+        "notes": saved_notes,
         "audio_purged": True,
         "bytes_saved": 0,
         "events_emitted": events_emitted,
+        "assistant_reply": assistant_reply,
     }

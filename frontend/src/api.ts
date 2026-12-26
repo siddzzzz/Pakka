@@ -8,6 +8,7 @@ import type {
   IngestResponse,
   LanguageInfo,
   LedgerResponse,
+  NoteItem,
   ResearchPack,
   TelemetrySummary,
 } from './types'
@@ -30,6 +31,8 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => req<{ status: string; active_products: number; total_products: number }>('/api/health'),
   languages: () => req<{ languages: LanguageInfo[]; default: string }>('/api/languages'),
+  notes: () => req<{ notes: NoteItem[] }>('/api/notes'),
+  deleteNote: (id: string) => req<{ deleted: boolean; id: string }>(`/api/notes/${id}`, { method: 'DELETE' }),
   ledger: () => req<LedgerResponse>('/api/ledger'),
   telemetry: () => req<TelemetrySummary>('/api/telemetry'),
 

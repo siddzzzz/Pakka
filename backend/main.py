@@ -16,6 +16,7 @@ from backend.config import SUPPORTED_LANGUAGES, settings
 from backend.db import (
     Commitment,
     DailySummary,
+    Note,
     SessionLocal,
     UtteranceLog,
     get_db,
@@ -246,6 +247,33 @@ async def ingest_document(
     for ev in res["events_emitted"]:
         await ws_manager.broadcast(ev)
     return res
+
+
+@app.get("/api/notes")
+def list_notes(db: Session = Depends(get_db)):
+    rows = db.query(Note).order_by(Note.created_at.desc()).limit(50).all()
+    return {
+        "notes": [
+            {
+                "id": n.id,
+                "title": n.title,
+                "content": n.content,
+                "category": n.category,
+                "created_at": n.created_at,
+            }
+            for n in rows
+        ]
+    }
+
+
+@app.delete("/api/notes/{note_id}")
+def delete_note(note_id: str, db: Session = Depends(get_db)):
+    row = db.query(Note).filter(Note.id == note_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Note not found")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": note_id}
 
 
 @app.get("/api/ledger")

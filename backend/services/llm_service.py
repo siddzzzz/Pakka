@@ -82,9 +82,17 @@ def extract_commitments(
         "10. Pure chatter: Return `{\"conversation_type\": \"chatter\", \"items\": []}` ONLY if zero sentences have any task, payment, call, visit, reminder, question, or promise-like filler.\n"
         "11. IST times (+05:30): aaj/आज=same day, kal/कल=+1 day, parso/परसों=+2 days. Use exact spoken clock times "
         "('11 बजे सुबह'->11:00, '6:00 बजे शाम'->18:00, '3 बजे'->15:00).\n\n"
-        "Return STRICT JSON ONLY with keys `conversation_type` ('commitment'|'filler'|'chatter'|'question') and `items` (array of objects with keys: "
+        "12. Important Notes (non-schedule memory): If the speech contains genuinely useful facts worth remembering "
+        "(phone numbers, Wi-Fi passwords, doctor advice, preferences, specs, addresses, decisions) that are NOT a calendar task, "
+        "add them to `notes[]` with keys `title`, `content`, `category` ('contact'|'health'|'preference'|'reference'|'idea'|'general').\n"
+        "13. Active Clarification: If a task/request is missing a critical detail (what, where, when/time, who, which company/role, or amount), "
+        "set `clarification_question` to ONE short, friendly question asking ONLY for the missing detail(s) (e.g. 'Kal kis time call karna hai?' or 'Which company and role is this interview for?'). Otherwise null.\n\n"
+        "Return STRICT JSON ONLY with keys `conversation_type` ('commitment'|'filler'|'chatter'|'question'|'note'), "
+        "`items` (array of objects with keys: "
         "`title`, `quote`, `direction` ('outbound'|'inbound'), `counterparty`, `due_iso` (ISO+05:30 or null), "
-        "`matched_existing_id` (id or null), `is_update` (bool), `is_reschedule` (bool), `collision_with_id` (id or null))."
+        "`matched_existing_id` (id or null), `is_update` (bool), `is_reschedule` (bool), `collision_with_id` (id or null)), "
+        "`notes` (array of objects with keys: `title`, `content`, `category`), and "
+        "`clarification_question` (short string or null)."
     )
 
     try:
@@ -126,17 +134,30 @@ def extract_commitments(
             else:
                 items = []
         conv_type = str(parsed.get("conversation_type") or ("commitment" if items else "chatter")).lower()
-        if conv_type not in ("commitment", "filler", "chatter", "question"):
-            conv_type = "commitment" if items else "chatter"
+        notes = parsed.get("notes") if isinstance(parsed.get("notes"), list) else []
+        clarification_q = parsed.get("clarification_question")
+        if not isinstance(clarification_q, str) or not clarification_q.strip():
+            clarification_q = None
+        else:
+            clarification_q = clarification_q.strip()
+        if conv_type not in ("commitment", "filler", "chatter", "question", "note"):
+            conv_type = "commitment" if items else ("note" if notes else "chatter")
         latency = int((time.perf_counter() - t0) * 1000)
-        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "extract_commitments", latency, "ok", f"{conv_type}: {len(items)} items")
-        return {"items": items, "conversation_type": conv_type}
+        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "extract_commitments", latency, "ok", f"{conv_type}: {len(items)} items, {len(notes)} notes")
+        return {
+            "items": items,
+            "notes": notes,
+            "conversation_type": conv_type,
+            "clarification_question": clarification_q,
+        }
     except Exception as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "extract_commitments", latency, "error", str(exc))
         return {
             "conversation_type": "chatter",
             "items": [],
+            "notes": [],
+            "clarification_question": None,
         }
 
 

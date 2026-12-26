@@ -19,7 +19,7 @@ export interface Utterance {
   detected_lang: string
   transcript_text: string
   audio_purged: boolean
-  classification: 'hard' | 'soft' | 'filler' | 'chatter' | 'question' | 'none'
+  classification: 'hard' | 'soft' | 'filler' | 'chatter' | 'question' | 'note' | 'none'
   prism_scores: PrismScores
 }
 
@@ -107,9 +107,18 @@ export interface AssistantReply {
   research_pack?: ResearchPack | null
 }
 
+export interface NoteItem {
+  id: string
+  title: string
+  content: string
+  category: string
+  created_at: string
+}
+
 export interface IngestResponse {
   utterance: Utterance
   commitments: Commitment[]
+  notes?: NoteItem[]
   audio_purged: boolean
   bytes_saved: number
   events_emitted: Array<Record<string, unknown>>

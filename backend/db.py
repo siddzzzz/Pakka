@@ -93,6 +93,17 @@ class TelemetryEvent(Base):
     detail = Column(Text, nullable=True)
 
 
+class Note(Base):
+    __tablename__ = "notes"
+
+    id = Column(String, primary_key=True)
+    utterance_id = Column(String, nullable=True, index=True)
+    title = Column(String, nullable=False)
+    content = Column(Text, nullable=False)
+    category = Column(String, default="general")  # 'contact' | 'health' | 'preference' | 'reference' | 'idea' | 'general'
+    created_at = Column(String, nullable=False)
+
+
 def init_db() -> None:
     Base.metadata.create_all(bind=engine)
 

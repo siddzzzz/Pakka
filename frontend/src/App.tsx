@@ -7,6 +7,7 @@ import { CircuitBreakerModal } from './components/CircuitBreakerModal'
 import { PrismStream } from './components/PrismStream'
 import { PromiseLedger } from './components/PromiseLedger'
 import { SarvamStackView } from './components/SarvamStackView'
+import { SavedNotes } from './components/SavedNotes'
 import { TopControlBar, type WorkspaceTab } from './components/TopControlBar'
 import type {
   AssistantReply,
@@ -15,6 +16,7 @@ import type {
   LanguageInfo,
   LedgerResponse,
   MicState,
+  NoteItem,
   TelemetrySummary,
 } from './types'
 import { encodeWavFromChunks, playBase64Audio } from './utils/audio'
@@ -47,6 +49,7 @@ export default function App() {
   const [selectedLang, setSelectedLang] = useState('hi-IN')
   const [sttMode, setSttMode] = useState<'dictate' | 'saaras'>('dictate')
   const [telemetry, setTelemetry] = useState<TelemetrySummary | null>(null)
+  const [notes, setNotes] = useState<NoteItem[]>([])
   const [circuitTarget, setCircuitTarget] = useState<Commitment | null>(null)
   const [benchmarkOpen, setBenchmarkOpen] = useState(false)
   const [benchmarkLoading, setBenchmarkLoading] = useState(false)
@@ -92,9 +95,10 @@ export default function App() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [led, tel] = await Promise.all([api.ledger(), api.telemetry()])
+      const [led, tel, nt] = await Promise.all([api.ledger(), api.telemetry(), api.notes()])
       setLedger(led)
       setTelemetry(tel)
+      setNotes(nt.notes || [])
     } catch {
       // backend may still be starting
     }
@@ -535,6 +539,14 @@ export default function App() {
               onTranslate={handleTranslate}
               onOpenCircuitBreaker={(c) => setCircuitTarget(c)}
               onVerify={handleVerify}
+            />
+
+            <SavedNotes
+              notes={notes}
+              onDelete={async (id) => {
+                await api.deleteNote(id)
+                refreshAll()
+              }}
             />
 
             <PrismStream utterances={ledger.recent_utterances} />
