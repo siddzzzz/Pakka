@@ -60,7 +60,13 @@ export const api = {
   completeCommitment: (id: string) => req<Commitment>(`/api/commitments/${id}/complete`, { method: 'POST' }),
 
   deferCommitment: (id: string, reason = 'Will do it later') =>
-    req<{ commitment: Commitment; circuit_breaker_triggered: boolean; deferral_risk_prob: number }>(
+    req<{
+      commitment: Commitment
+      circuit_breaker_triggered: boolean
+      protected_blocked?: boolean
+      message?: string
+      deferral_risk_prob: number
+    }>(
       `/api/commitments/${id}/defer`,
       {
         method: 'POST',

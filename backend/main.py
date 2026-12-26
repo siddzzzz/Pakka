@@ -40,7 +40,7 @@ from backend.services.cowork_service import generate_first_mile_pack
 from backend.services.demo_service import DEMO_SCENARIOS
 from backend.services.doc_service import parse_document_bytes
 from backend.services.llm_service import generate_debrief_script
-from backend.services.pipeline import process_utterance, serialize_commitment, serialize_utterance
+from backend.services.pipeline import is_protected_commitment, process_utterance, serialize_commitment, serialize_utterance
 from backend.services.prism_service import evaluate_deferral_risk
 from backend.services.stt_service import transcribe_ephemeral
 from backend.services.telemetry import get_telemetry_summary
@@ -308,6 +308,26 @@ async def defer_commitment(commitment_id: str, payload: DeferRequest, db: Sessio
     c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Commitment not found")
+
+    # Anti-laziness rule: important/protected commitments (tuition, exams, interviews, doctor, deadlines)
+    # cannot be delayed even once — immediately trigger the 60s reset!
+    if is_protected_commitment(c.title):
+        c.deferral_count = max(2, int(c.deferral_count or 0) + 1)
+        c.deferral_risk_prob = 0.99
+        c.status = "circuit_broken"
+        db.commit()
+        db.refresh(c)
+        serialized = serialize_commitment(c)
+        msg = f"Nahi yaar, '{c.title}' important hai — isko delay nahi kar sakte! Abhi 60 seconds mein shuru karo."
+        await ws_manager.broadcast({"type": "CIRCUIT_BREAKER_TRIGGERED", "commitment": serialized, "spoken_alert": msg})
+        return {
+            "commitment": serialized,
+            "circuit_breaker_triggered": True,
+            "protected_blocked": True,
+            "message": msg,
+            "deferral_risk_prob": 0.99,
+        }
+
     c.deferral_count = int(c.deferral_count or 0) + 1
     if payload.new_due_iso:
         c.due_iso = payload.new_due_iso
@@ -324,6 +344,7 @@ async def defer_commitment(commitment_id: str, payload: DeferRequest, db: Sessio
     return {
         "commitment": serialized,
         "circuit_breaker_triggered": triggered,
+        "protected_blocked": False,
         "deferral_risk_prob": risk["procrastination_loop"],
     }
 

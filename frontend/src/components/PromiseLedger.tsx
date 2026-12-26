@@ -38,6 +38,16 @@ interface Props {
   onVerify: (c: Commitment) => void
 }
 
+function isImportantTask(title: string): boolean {
+  const low = title.toLowerCase()
+  return [
+    'tuition', 'tution', 'coaching', 'class', 'lecture', 'exam', 'test', 'quiz',
+    'viva', 'interview', 'doctor', 'hospital', 'clinic', 'flight', 'train',
+    'submission', 'submit', 'deadline', 'capstone', 'bill', 'tax',
+    'ट्यूशन', 'क्लास', 'परीक्षा', 'एग्जाम', 'इंटरव्यू', 'डॉक्टर',
+  ].some((k) => low.includes(k))
+}
+
 function formatFriendlyDue(iso?: string | null): string {
   if (!iso) return 'Anytime'
   const dt = new Date(iso)
@@ -218,6 +228,11 @@ export function PromiseLedger({
                         {isSoft && (
                           <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
                             Maybe
+                          </span>
+                        )}
+                        {isImportantTask(c.title) && (
+                          <span className="rounded-full bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            No delay
                           </span>
                         )}
                         {c.deferral_count === 1 && (

@@ -7,6 +7,17 @@ Pakka listens passively in the background without ever saving your audio to disk
 
 ---
 
+## Philosophy: Coach, Don't Make People Lazy
+
+Most AI agents aim to do *everything* for you — which quietly makes people more passive and procrastinate even more. **Pakka is deliberately built the opposite way:**
+
+- **Remove starting friction, keep human ownership:** Pakka handles capture, filtering, scheduling, research, and first-mile drafts — **you** still approve every payment (`upi://pay`), send every message, and take the final action.
+- **No delays on non-negotiables:** Important commitments like **tuition, classes, exams, interviews, doctor visits, deadlines, and bills** cannot be delayed — trying to push them off immediately opens a **60-Second Reset** to get you moving.
+- **Speak up on overlaps:** When you accidentally double-book yourself (e.g., two things at `11:00 AM`), Pakka **tells you directly out loud** (*"Arre! 11:00 AM pe yeh dono overlap kar rahe hain"*) and offers a 1-tap slot fix.
+- **Supportive nudges, never spam:** Pure casual chat and polite filler are quietly ignored so only meaningful promises ask for your attention.
+
+---
+
 ## Key Features
 
 - **Privacy-First Ambient Listening (0 Bytes Saved):** Client-side Voice Activity Detection keeps silence local in the browser with a 1.5s pre-speech RAM buffer and pause-aware chunking. On the backend, audio lives strictly in `io.BytesIO` and is zeroed, truncated, and deleted in a `finally:` block right after transcription.

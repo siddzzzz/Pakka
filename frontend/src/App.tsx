@@ -134,7 +134,10 @@ export default function App() {
             notify(`Time for a 60s reset on "${msg.commitment.title}"`, 'coral')
             refreshAll()
           } else if (msg.type === 'COLLISION_DETECTED' && msg.commitment) {
-            notify(`Schedule conflict spotted: ${msg.commitment.title}`, 'coral')
+            notify(msg.spoken_alert || `Schedule conflict spotted: ${msg.commitment.title}`, 'coral')
+            if (msg.audio_base64) {
+              playBase64Audio(msg.audio_base64, msg.audio_format || 'wav')
+            }
             refreshAll()
           } else if (msg.type === 'RESCHEDULED' && msg.commitment) {
             notify(`Rescheduled: ${msg.commitment.title}`, 'emerald')
@@ -267,12 +270,18 @@ export default function App() {
               .ingestAudio(wavBlob, sttModeRef.current, selectedLangRef.current)
               .then((res) => {
                 const c = res.utterance.classification
+                const colEv = res.events_emitted.find((e) => e.type === 'COLLISION_DETECTED')
                 if (res.assistant_reply) {
                   setAssistantReply(res.assistant_reply)
                   if (res.assistant_reply.audio_base64) {
                     playBase64Audio(res.assistant_reply.audio_base64, res.assistant_reply.audio_format || 'wav')
                   }
                   notify('Answered from your live schedule · Audio wiped', 'emerald')
+                } else if (colEv) {
+                  if (typeof colEv.audio_base64 === 'string') {
+                    playBase64Audio(colEv.audio_base64, String(colEv.audio_format || 'wav'))
+                  }
+                  notify(String(colEv.spoken_alert || 'Schedule overlap detected!'), 'coral')
                 } else {
                   notify(
                     c === 'chatter'
@@ -314,12 +323,19 @@ export default function App() {
     try {
       const res = await api.ingestText(text, selectedLang)
       const c = res.utterance.classification
+      const colEv = res.events_emitted.find((e) => e.type === 'COLLISION_DETECTED')
       if (res.assistant_reply) {
         setAssistantReply(res.assistant_reply)
         if (res.assistant_reply.audio_base64) {
           playBase64Audio(res.assistant_reply.audio_base64, res.assistant_reply.audio_format || 'wav')
         }
         notify('Answered from your schedule', 'emerald')
+      } else if (colEv) {
+        setAssistantReply(null)
+        if (typeof colEv.audio_base64 === 'string') {
+          playBase64Audio(colEv.audio_base64, String(colEv.audio_format || 'wav'))
+        }
+        notify(String(colEv.spoken_alert || 'Schedule overlap detected!'), 'coral')
       } else {
         setAssistantReply(null)
         notify(
@@ -386,7 +402,12 @@ export default function App() {
     const res = await api.deferCommitment(id, 'Kal dekhta hoon, abhi mood nahi hai.')
     if (res.circuit_breaker_triggered) {
       setCircuitTarget(res.commitment)
-      notify('Paused after 2 delays — quick 60s start!', 'coral')
+      notify(
+        res.protected_blocked
+          ? res.message || 'Important task — delay not allowed!'
+          : 'Paused after 2 delays — quick 60s start!',
+        'coral',
+      )
     } else {
       notify('Moved back once — we’ll nudge you next time', 'amber')
     }

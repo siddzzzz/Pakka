@@ -12,6 +12,29 @@ from backend.services.assistant_service import answer_schedule_question
 from backend.services.cowork_service import build_calendar_and_wa_links, generate_first_mile_pack
 from backend.services.llm_service import extract_commitments, force_extract_commitments
 from backend.services.prism_service import evaluate_deferral_risk, evaluate_sincerity
+from backend.services.tts_service import synthesize_speech
+
+PROTECTED_KEYWORDS = (
+    "tuition", "tution", "coaching", "class", "lecture", "exam", "test", "quiz",
+    "viva", "interview", "doctor", "hospital", "clinic", "medicine", "flight",
+    "train", "submission", "submit", "deadline", "capstone", "bill", "tax",
+    "ट्यूशन", "क्लास", "परीक्षा", "एग्जाम", "इंटरव्यू", "डॉक्टर",
+)
+
+
+def is_protected_commitment(title: str) -> bool:
+    low = (title or "").lower()
+    return any(k in low for k in PROTECTED_KEYWORDS)
+
+
+def _fmt_time_short(due_iso: str | None) -> str:
+    if not due_iso:
+        return "us time"
+    try:
+        dt = datetime.fromisoformat(due_iso)
+        return dt.strftime("%I:%M %p").lstrip("0")
+    except Exception:
+        return "us time"
 
 
 def serialize_utterance(u: UtteranceLog) -> Dict[str, Any]:
@@ -344,11 +367,27 @@ def process_utterance(
                 if other and not other.collision_with_id:
                     other.collision_with_id = c.id
                     db.commit()
+                other_title = other.title if other else "another task"
+                t_label = _fmt_time_short(c.due_iso)
+                alert_msg = (
+                    f"Arre! {t_label} pe '{c.title}' aur '{other_title}' overlap kar rahe hain — ek ko shift kar lein?"
+                    if detected_lang == "hi-IN"
+                    else f"Heads up! At {t_label}, '{c.title}' overlaps with '{other_title}' — want to move one?"
+                )
+                audio_b64 = None
+                audio_fmt = "wav"
+                if source_type in ("ambient_mic", "manual_text", "demo_replay"):
+                    tts = synthesize_speech(alert_msg, language_code=detected_lang)
+                    audio_b64 = tts.get("audio_base64")
+                    audio_fmt = tts.get("format", "wav")
                 events_emitted.append(
                     {
                         "type": "COLLISION_DETECTED",
                         "commitment": serialize_commitment(c),
                         "collision_with_id": collision_id,
+                        "spoken_alert": alert_msg,
+                        "audio_base64": audio_b64,
+                        "audio_format": audio_fmt,
                     }
                 )
 
