@@ -10,7 +10,7 @@ interface Props {
   onSendText: (text: string) => Promise<void>
   onUploadDoc: (file: File) => void
   busy: boolean
-  sttMode: 'dictate' | 'saaras'
+  sttMode: 'auto' | 'dictate' | 'saaras'
   onToggleSttMode: () => void
   assistantReply?: AssistantReply | null
   onDismissReply?: () => void
@@ -132,9 +132,12 @@ export function AmbientCapture({
                 type="button"
                 onClick={onToggleSttMode}
                 className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-2.5 py-1 text-[11px] font-medium text-[#71717A] transition hover:text-[#18181B] active:scale-95"
-                title="Switch between Hinglish mode (Dictate) and Regional 10-language mode (Saaras)"
+                title="Switch between Auto-Detect (all 10+ Indian languages), Hinglish (Dictate), and Regional (Saaras)"
               >
-                Mode: <span className="font-semibold text-[#18181B]">{sttMode === 'dictate' ? 'Hinglish' : 'Regional'}</span>
+                Mode:{' '}
+                <span className="font-semibold text-[#18181B]">
+                  {sttMode === 'auto' ? 'Auto' : sttMode === 'dictate' ? 'Hinglish' : 'Regional'}
+                </span>
               </button>
             </div>
           </div>

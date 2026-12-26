@@ -28,7 +28,15 @@ from backend.services.demo_service import load_instant_demo
 from backend.services.email_service import SAMPLE_EMAILS, _is_promotional_email
 from backend.services.limits import check_and_record_paid_call, get_usage_snapshot, reset_limits_for_tests
 from backend.services.mcp_service import MCP_TOOLS, handle_mcp_request
-from backend.services.pipeline import _detect_collision, is_prep_request, is_protected_commitment
+from backend.services.pipeline import (
+    _detect_collision,
+    _titles_share_subject,
+    detect_indic_language,
+    is_addressed_to_pakka,
+    is_prep_request,
+    is_protected_commitment,
+    resolve_indian_time_slot,
+)
 from backend.services.prism_service import _extract_choice_probs
 from backend.services.translate_service import verify_translation_integrity
 from backend.services.tts_service import sanitize_text_for_tts
@@ -522,6 +530,82 @@ class TestSecurityAndOutputGuardrails(unittest.TestCase):
         self.assertIn("daily_used", body)
         self.assertIn("daily_limit", body)
         self.assertIn("per_min_limit", body)
+
+    def test_indian_time_of_day_slots_and_explicit_clock(self) -> None:
+        now = "2026-12-26T10:00:00+05:30"
+        self.assertEqual(resolve_indian_time_slot("Raat ko kar dunga", now), "2026-12-26T21:00:00+05:30")
+        self.assertEqual(resolve_indian_time_slot("Kal shaam ko bhej dunga", now), "2026-12-27T18:00:00+05:30")
+        self.assertEqual(resolve_indian_time_slot("Parso subah gym", now), "2026-12-28T09:00:00+05:30")
+        self.assertEqual(resolve_indian_time_slot("Dopahar ko call karunga", now), "2026-12-26T14:00:00+05:30")
+        # Explicit clock time overrides generic dinner/night slot
+        self.assertEqual(resolve_indian_time_slot("Let's have dinner at 7 pm", now), "2026-12-26T19:00:00+05:30")
+        self.assertEqual(resolve_indian_time_slot("Shaam 7 baje dinner karte hain", now), "2026-12-26T19:00:00+05:30")
+        # Upgrade midnight placeholder when night/evening cue is present
+        self.assertEqual(
+            resolve_indian_time_slot("Raat ko submit kar dunga", now, "2026-12-27T00:00:00+05:30"),
+            "2026-12-27T21:00:00+05:30",
+        )
+        # Preserve an already-specific non-midnight time
+        self.assertEqual(
+            resolve_indian_time_slot("Raat ko", now, "2026-12-27T16:30:00+05:30"),
+            "2026-12-27T16:30:00+05:30",
+        )
+
+    def test_addressed_to_pakka_ignores_casual_filler_and_family_chat(self) -> None:
+        self.assertTrue(is_addressed_to_pakka("Hey Pakka, what is free tomorrow?", source_type="ambient_mic"))
+        self.assertTrue(is_addressed_to_pakka("Pakka, prepare my interview brief", source_type="ambient_mic"))
+        self.assertTrue(is_addressed_to_pakka("हे पक्का, कल क्या है?", source_type="ambient_mic"))
+        self.assertTrue(is_addressed_to_pakka("Anything typed directly", source_type="manual_text"))
+        # Must NOT trigger on casual Hinglish 'pakka' filler or sister/family chat!
+        self.assertFalse(is_addressed_to_pakka("Haan yaar pakka, kabhi milte hain jaldi.", source_type="ambient_mic"))
+        self.assertFalse(is_addressed_to_pakka("Let's have dinner at 7 with everyone.", source_type="ambient_mic"))
+        self.assertFalse(is_addressed_to_pakka("Kal report submit karna hai.", source_type="ambient_mic"))
+
+    def test_long_multi_person_sentence_numbering_and_clause_time_isolation(self) -> None:
+        from backend.services.llm_service import _format_numbered_sentences
+
+        blob = (
+            "Today traffic near Silk Board was awful and mom called about groceries. "
+            "Wait, tomorrow morning 10 AM we have to pay the electricity bill. "
+            "Also did you watch the last over of the match? That catch was unreal. "
+            "Chalo let's have dinner at 7 pm with didi after that."
+        )
+        numbered = _format_numbered_sentences(blob)
+        self.assertIn("[1]", numbered)
+        self.assertIn("[2]", numbered)
+        self.assertIn("[4]", numbered)
+        self.assertIn("10 AM", numbered)
+        self.assertIn("7 pm", numbered)
+
+        # Ensure quote-only fallback isolates dinner's 7 PM from the bill's 10 AM
+        now = "2026-12-26T15:00:00+05:30"
+        self.assertEqual(resolve_indian_time_slot("let's have dinner at 7 pm with didi", now, None), "2026-12-26T19:00:00+05:30")
+        self.assertEqual(resolve_indian_time_slot("tomorrow morning 10 AM pay electricity bill", now, None), "2026-12-27T10:00:00+05:30")
+
+    def test_detect_indic_language_scripts(self) -> None:
+        self.assertEqual(detect_indic_language("நாளை காலை 10 மணிக்கு பில் கட்டணும்", "en-IN"), "ta-IN")
+        self.assertEqual(detect_indic_language("రేపు రాత్రి 7 గంటలకు డిన్నర్", "en-IN"), "te-IN")
+        self.assertEqual(detect_indic_language("कल शाम 6 बजे डेक भेजना है", "en-IN"), "hi-IN")
+        self.assertEqual(detect_indic_language("उद्या सकाळी १० वाजता मीटिंग आहे", "mr-IN"), "mr-IN")
+        self.assertEqual(detect_indic_language("কাল সকাল ১০টায় মিটিং আছে", "en-IN"), "bn-IN")
+        self.assertEqual(detect_indic_language("ನಾಳೆ ಬೆಳಗ್ಗೆ 10 ಗಂಟೆಗೆ ಭೇಟಿ", "en-IN"), "kn-IN")
+        self.assertEqual(detect_indic_language("Send the pitch deck at 6 PM", "en-IN"), "en-IN")
+
+    def test_titles_share_subject_blocks_merging_clashing_tasks(self) -> None:
+        # Two distinct tasks at the same time must NOT merge/overwrite each other
+        self.assertFalse(_titles_share_subject("Dentist appointment at 10 AM", "Pay electricity bill at 10 AM"))
+        self.assertFalse(_titles_share_subject("Call mom at 7 PM", "Dinner with sister at 7 PM"))
+        # Same task revised to a new time SHOULD merge/reschedule
+        self.assertTrue(_titles_share_subject("Dinner with sister at 7 PM", "Move dinner to 8:30 PM"))
+        self.assertTrue(_titles_share_subject("Send investor pitch deck to Rohan", "Investor pitch deck"))
+
+    def test_devanagari_hinglish_direct_interview_help_request(self) -> None:
+        from backend.services.action_agent_service import _clean_search_query
+
+        q = "मुझे analysis group के associate role का job interview में help कर दो prepare करने के लिए।"
+        self.assertTrue(is_prep_request(q))
+        self.assertTrue(is_addressed_to_pakka(q, source_type="ambient_mic"))
+        self.assertEqual(_clean_search_query(q, is_interview=True), "analysis group interview")
 
 
 if __name__ == "__main__":

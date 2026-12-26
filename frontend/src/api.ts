@@ -100,7 +100,7 @@ export const api = {
       body: JSON.stringify({ text, language_code, source_type, stt_engine: 'text' }),
     }),
 
-  ingestAudio: (blob: Blob, mode: 'dictate' | 'saaras', language_code: string) => {
+  ingestAudio: (blob: Blob, mode: 'auto' | 'dictate' | 'saaras', language_code: string) => {
     const fd = new FormData()
     fd.append('file', blob, 'ambient_segment.wav')
     fd.append('mode', mode)

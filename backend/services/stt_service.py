@@ -48,22 +48,26 @@ def transcribe_ephemeral(
         client = get_sarvam_client()
         lang = _normalize_dictate_lang(language_code)
 
-        # Auto-route non-Hindi/English regional audio to Saaras v4 if requested
-        use_saaras = mode == "saaras" or (mode == "auto" and lang not in ("hi-IN", "en-IN"))
+        # In 'auto' mode, let Saaras v4 detect the spoken Indian/English language automatically.
+        is_auto = mode == "auto"
+        use_saaras = mode in ("saaras", "auto")
 
         if use_saaras:
             try:
                 buf.seek(0)
+                saaras_lang = "unknown" if is_auto else lang
                 resp = client.speech_to_text.transcribe(
                     file=(buf.name, buf, "audio/wav"),
                     model=settings.sarvam_saaras_model,
-                    mode="codemix" if lang == "hi-IN" else "translate",
-                    language_code=lang,
+                    mode="codemix" if (is_auto or lang == "hi-IN") else "translate",
+                    language_code=saaras_lang,
                 )
                 text = _extract_transcript(resp)
-                detected = getattr(resp, "language_code", None) or lang
+                detected = getattr(resp, "language_code", None) or (lang if not is_auto else "hi-IN")
+                if detected == "unknown":
+                    detected = lang
                 latency = int((time.perf_counter() - t0) * 1000)
-                log_telemetry("saaras", settings.sarvam_saaras_model, "transcribe", latency, "ok", text[:80])
+                log_telemetry("saaras", settings.sarvam_saaras_model, f"transcribe:{detected}", latency, "ok", text[:80])
                 return {
                     "transcript": text,
                     "stt_engine": "saaras",

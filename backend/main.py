@@ -707,6 +707,16 @@ def generate_debrief(payload: DebriefRequest, request: Request, db: Session = De
     soft_maybe = [c for c in all_c if c.status == "soft_maybe"]
     completed = [c for c in all_c if c.status == "completed"]
 
+    from datetime import timedelta as _td
+
+    tmrw_key = (now_ist() + _td(days=1)).strftime("%Y-%m-%d")
+    tomorrow_needs_time = [
+        serialize_commitment(c)
+        for c in all_c
+        if c.status in ("scheduled", "soft_maybe", "circuit_broken")
+        and (not c.due_iso or (c.due_iso.startswith(tmrw_key) and "T00:00:00" in c.due_iso))
+    ]
+
     stats = {
         "locked": len(outbound),
         "inbound": len(inbound),
@@ -714,9 +724,16 @@ def generate_debrief(payload: DebriefRequest, request: Request, db: Session = De
         "fillers_blocked": sum(1 for u in all_u if u.classification == "filler"),
         "collisions": sum(1 for c in outbound + inbound if c["collision_with_id"]),
         "completed": len(completed),
+        "tomorrow_needs_time": len(tomorrow_needs_time),
     }
 
-    synth = generate_debrief_script(stats, outbound, inbound, language_code=payload.language_code)
+    synth = generate_debrief_script(
+        stats,
+        outbound,
+        inbound,
+        language_code=payload.language_code,
+        tomorrow_needs_time=tomorrow_needs_time,
+    )
     spoken_script = synth["spoken_script"]
     if payload.language_code not in ("hi-IN", "en-IN"):
         tr = translate_text(spoken_script, target_language_code=payload.language_code)
@@ -749,9 +766,10 @@ def generate_debrief(payload: DebriefRequest, request: Request, db: Session = De
         "spoken_script": spoken_script,
         "stats": stats,
         "audio_base64": audio_res.get("audio_base64"),
-        "audio_format": audio_res.get("format", "wav"),
+        "audio_format": audio_res.get("format", "mp3"),
         "tts_engine": audio_res.get("engine", "bulbul"),
         "language_code": payload.language_code,
+        "tomorrow_needs_time": tomorrow_needs_time,
     }
 
 

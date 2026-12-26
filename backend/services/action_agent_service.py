@@ -1,13 +1,154 @@
 from __future__ import annotations
 
+import html
 import json
 import re
 import time
 import urllib.parse
 from typing import Any, Dict, List
 
+import httpx
+
 from backend.config import get_sarvam_client, settings
 from backend.services.telemetry import log_telemetry
+
+_DDG_LINK_RE = re.compile(
+    r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+    re.IGNORECASE | re.DOTALL,
+)
+_DDG_SNIPPET_RE = re.compile(
+    r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>|<div[^>]*class="result__snippet"[^>]*>(.*?)</div>',
+    re.IGNORECASE | re.DOTALL,
+)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _clean_html(raw: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(_TAG_RE.sub("", raw or ""))).strip()
+
+
+def _unwrap_ddg_url(href: str) -> str:
+    href = html.unescape(href or "")
+    if "uddg=" in href:
+        parsed = urllib.parse.urlparse(href)
+        qs = urllib.parse.parse_qs(parsed.query)
+        target = qs.get("uddg", [None])[0]
+        if target:
+            return urllib.parse.unquote(target)
+    if href.startswith("//"):
+        return f"https:{href}"
+    return href
+
+
+import xml.etree.ElementTree as ET
+
+
+def _search_google_news_rss(query: str, max_results: int = 4) -> List[Dict[str, str]]:
+    """Fetch live India-localized web/news results from Google News RSS (zero API key, fast)."""
+    resp = httpx.get(
+        "https://news.google.com/rss/search",
+        params={"q": query, "hl": "en-IN", "gl": "IN", "ceid": "IN:en"},
+        headers={"User-Agent": "PakkaResearchAgent/1.0"},
+        timeout=5.0,
+        follow_redirects=True,
+    )
+    if resp.status_code != 200 or not resp.text:
+        return []
+    root = ET.fromstring(resp.text)
+    results: List[Dict[str, str]] = []
+    for item in root.findall("./channel/item"):
+        title = _clean_html(item.findtext("title") or "")
+        link = (item.findtext("link") or "").strip()
+        desc = _clean_html(item.findtext("description") or "")
+        if title and link.startswith("http"):
+            results.append({"label": title[:62], "url": link, "snippet": desc[:260] or title})
+        if len(results) >= max_results:
+            break
+    return results
+
+
+_QUERY_NOISE_RE = re.compile(
+    r"\b(?:prepare|make|create|write|build|generate|give|me|my|an?|the|for|doc|document|brief|guide|notes|prep|questions|help|with|about|coming|up|please|pakka|hey|taiyari|banao|batao)\b",
+    re.IGNORECASE,
+)
+
+
+def _clean_search_query(raw_title: str, is_interview: bool) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9\s]+", " ", raw_title or "")
+    cleaned = _QUERY_NOISE_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    words = [w for w in cleaned.split() if len(w) > 1]
+    if is_interview:
+        # Keep top 2 meaningful words (usually the company name) + 'interview' for reliable live hits
+        core = [
+            w for w in words
+            if w.lower() not in (
+                "interview", "intern", "internship", "role", "job", "round",
+                "backend", "frontend", "fullstack", "engineer", "developer", "sde", "analyst", "software",
+            )
+        ]
+        topic = " ".join(core[:2] or words[:2]).strip()
+        return f"{topic} interview".strip() if topic else "software interview"
+    return " ".join(words[:4]).strip() or (raw_title or "")[:60]
+
+
+def _search_web_snippets(query: str, max_results: int = 4) -> List[Dict[str, str]]:
+    """
+    Live internet search with fast Indian-reachable sources:
+      1) Google News RSS (en-IN) — reliable, zero key, works on Indian ISPs & Render
+      2) DuckDuckGo HTML fallback (short 3.5s timeout)
+    Gracefully returns [] if offline.
+    """
+    clean_q = (query or "").strip()[:140]
+    if not clean_q:
+        return []
+    t0 = time.perf_counter()
+    results: List[Dict[str, str]] = []
+
+    try:
+        results = _search_google_news_rss(clean_q, max_results=max_results)
+        if results:
+            latency = int((time.perf_counter() - t0) * 1000)
+            log_telemetry("cowork", "web-search/gnews-rss", "live_research", latency, "ok", f"{len(results)} results")
+            return results
+    except Exception as exc:
+        log_telemetry("cowork", "web-search/gnews-rss", "live_research", int((time.perf_counter() - t0) * 1000), "fallback", str(exc)[:120])
+
+    try:
+        resp = httpx.get(
+            "https://html.duckduckgo.com/html/",
+            params={"q": clean_q},
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+                )
+            },
+            timeout=3.5,
+            follow_redirects=True,
+        )
+        if resp.status_code == 200 and resp.text:
+            raw_links = _DDG_LINK_RE.findall(resp.text)
+            raw_snippets = _DDG_SNIPPET_RE.findall(resp.text)
+            for idx, (href, title_html) in enumerate(raw_links[: max_results * 2]):
+                url = _unwrap_ddg_url(href)
+                if not url.startswith("http"):
+                    continue
+                title = _clean_html(title_html)
+                snippet = ""
+                if idx < len(raw_snippets):
+                    snippet = _clean_html(raw_snippets[idx][0] or raw_snippets[idx][1])
+                if title:
+                    results.append({"label": title[:55], "url": url, "snippet": snippet[:280]})
+                if len(results) >= max_results:
+                    break
+        latency = int((time.perf_counter() - t0) * 1000)
+        log_telemetry("cowork", "web-search/ddg", "live_research", latency, "ok" if results else "fallback", f"{len(results)} results")
+        return results
+    except Exception as exc:
+        latency = int((time.perf_counter() - t0) * 1000)
+        log_telemetry("cowork", "web-search/ddg", "live_research", latency, "fallback", str(exc)[:120])
+        return []
 
 
 def _parse_json_safely(raw: str) -> Dict[str, Any]:
@@ -91,12 +232,25 @@ def research_and_prepare_task(
 ) -> Dict[str, Any]:
     """
     Research & Action Prep Agent:
-    Gathers what the user needs ready, official portals, a 3-step micro-checklist,
-    safe mailto link, and a pre-filled `upi://pay` deep link (never auto-pays!).
+    Performs live web search (DuckDuckGo HTML) for interview/research queries,
+    synthesizes a grounded prep brief via Sarvam 105B, and attaches real source URLs,
+    official portals, a 3-step micro-checklist, mailto link, and safe upi://pay deep link.
     """
     combined = f"{title} {counterparty or ''} {draft_text or ''}"
-    is_interview = any(k in combined.lower() for k in ("interview", "इंटरव्यू", "hr round", "technical round", "mock interview"))
+    is_interview = any(
+        k in combined.lower()
+        for k in ("interview", "इंटरव्यू", "hr round", "technical round", "mock interview", "coding round", "system design")
+    )
     detected_amount = _detect_amount_inr(combined)
+
+    # Fetch live internet snippets for interview prep (or general research requests)
+    web_query = _clean_search_query(title, is_interview=is_interview)
+    web_results = _search_web_snippets(web_query, max_results=4)
+    web_context = ""
+    if web_results:
+        web_context = "\n".join(
+            f"- {r['label']}: {r['snippet']} ({r['url']})" for r in web_results
+        )
 
     t0 = time.perf_counter()
     parsed: Dict[str, Any] = {}
@@ -106,24 +260,25 @@ def research_and_prepare_task(
         if is_interview:
             sys_prompt = (
                 "You are Pakka's Research & Action Prep Agent. This task is a JOB INTERVIEW. "
-                "Generate a crisp, genuinely useful interview prep brief tailored to the exact company and role mentioned. "
-                "Return STRICT JSON ONLY with keys:\n"
+                "Use the provided LIVE WEB RESEARCH SNIPPETS (when present) to ground your prep brief in real recent questions, "
+                "rounds, and focus areas for the exact company and role mentioned. "
+                "Never invent fake URLs. Return STRICT JSON ONLY with keys:\n"
                 '- category: "interview_prep"\n'
-                "- summary: 1-2 crisp sentences about the company/role focus\n"
+                "- summary: 1-2 crisp sentences about the company/role focus (grounded in the web snippets if provided)\n"
                 "- checklist: array of exactly 3 short prep steps (step 1 under 2 minutes)\n"
                 "- docs_needed: array of 2-3 items (e.g. 'Updated Resume PDF', 'Project demos', 'Pen & paper')\n"
                 "- amount_inr: null\n"
                 "- prep_doc_markdown: clean structured markdown prep guide containing: "
+                "## What Recent Candidates Mention (brief bullets from web results if available), "
                 "## Likely Technical / Role Questions (5 items with 1-line hints), "
                 "## Behavioral / STAR Prompts (3 items), and "
                 "## Smart Questions to Ask Them (2 items)."
             )
-            max_toks = 950
+            max_toks = 1150
         else:
             sys_prompt = (
                 "You are Pakka's Research & Action Prep Agent for everyday tasks in India. "
-                "Given a task, prepare the user so they can finish it in 2 minutes. "
-                "Never claim to have paid money or sent messages automatically. "
+                "Use the live web snippets if helpful. Never claim to have paid money or sent messages automatically. "
                 "Return STRICT JSON ONLY with keys:\n"
                 '- category: "bill_payment"|"travel"|"govt_admin"|"work"|"message"|"errand"\n'
                 "- summary: 1-2 crisp practical sentences\n"
@@ -131,21 +286,22 @@ def research_and_prepare_task(
                 "- docs_needed: array of 1-3 short items to keep ready (e.g. 'Consumer ID', 'Invoice PDF')\n"
                 "- amount_inr: number if an INR payment amount is mentioned, else null"
             )
-            max_toks = 450
+            max_toks = 500
+
+        user_content = (
+            f"Task: {title}\n"
+            f"Counterparty: {counterparty or 'Self'}\n"
+            f"Due (IST): {due_iso or 'Soon'}\n"
+            f"Context: {(draft_text or '')[:300]}\n"
+        )
+        if web_context:
+            user_content += f"\nLive Web Research Results:\n{web_context}\n"
 
         resp = client.chat.completions(
             model=settings.sarvam_llm_model,
             messages=[
                 {"role": "system", "content": sys_prompt},
-                {
-                    "role": "user",
-                    "content": (
-                        f"Task: {title}\n"
-                        f"Counterparty: {counterparty or 'Self'}\n"
-                        f"Due (IST): {due_iso or 'Soon'}\n"
-                        f"Context: {(draft_text or '')[:300]}"
-                    ),
-                },
+                {"role": "user", "content": user_content},
             ],
             temperature=0.25,
             max_tokens=max_toks,
@@ -154,7 +310,14 @@ def research_and_prepare_task(
         if is_interview and isinstance(parsed.get("prep_doc_markdown"), str) and parsed["prep_doc_markdown"].strip():
             prep_doc_markdown = parsed["prep_doc_markdown"].strip()
         latency = int((time.perf_counter() - t0) * 1000)
-        log_telemetry("cowork", f"research-agent/{settings.sarvam_llm_model}", "interview_prep" if is_interview else "research_and_prep", latency, "ok", title[:60])
+        log_telemetry(
+            "cowork",
+            f"research-agent/{settings.sarvam_llm_model}",
+            "interview_prep_web" if (is_interview and web_results) else ("interview_prep" if is_interview else "research_and_prep"),
+            latency,
+            "ok",
+            f"{title[:45]} ({len(web_results)} web hits)",
+        )
     except Exception as exc:
         log_telemetry("cowork", "research-agent/fallback", "research_and_prep", int((time.perf_counter() - t0) * 1000), "fallback", str(exc))
 
@@ -175,7 +338,19 @@ def research_and_prepare_task(
         docs_needed = ["Reference details"]
 
     summary = str(parsed.get("summary") or f"Everything staged so you can finish '{title}' in one go — review and approve manually.").strip()
-    links = _default_portals(combined)
+
+    # Merge real live web results with official portals (deduped by URL)
+    links: List[Dict[str, str]] = []
+    seen_urls = set()
+    for r in web_results[:3]:
+        if r["url"] not in seen_urls:
+            seen_urls.add(r["url"])
+            links.append({"label": r["label"], "url": r["url"]})
+    for lk in _default_portals(combined):
+        if lk["url"] not in seen_urls and len(links) < 4:
+            seen_urls.add(lk["url"])
+            links.append(lk)
+
     upi_link = _build_upi_link(counterparty or title, amount_inr, title) if amount_inr else None
     mailto_link = _build_mailto_link(
         subject=title,
@@ -188,9 +363,14 @@ def research_and_prepare_task(
         "checklist": [str(s) for s in checklist[:3]],
         "docs_needed": [str(d) for d in docs_needed[:4]],
         "links": links,
+        "web_sources_count": len(web_results),
         "amount_inr": amount_inr,
         "upi_link": upi_link,
         "mailto_link": mailto_link,
         "prep_doc_markdown": prep_doc_markdown,
-        "safety_note": "Approval required — Pakka prepares the groundwork, you still show up and execute.",
+        "safety_note": (
+            f"Grounded with {len(web_results)} live web result(s). Approval required — Pakka prepares the groundwork, you execute."
+            if web_results
+            else "Approval required — Pakka prepares the groundwork, you still show up and execute."
+        ),
     }

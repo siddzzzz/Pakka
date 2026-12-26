@@ -27,6 +27,23 @@ def _parse_json_safely(raw: str) -> Dict[str, Any]:
     return {}
 
 
+def _format_numbered_sentences(text: str) -> str:
+    """
+    Split long rambling multi-person transcripts into numbered lines so timings
+    buried in the middle of chatter are never skipped or bled across unrelated plans.
+    """
+    clean = (text or "").strip()
+    if len(clean) < 160:
+        return clean
+    parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+|\s*;\s*|\n+", clean) if p.strip()]
+    if len(parts) <= 1:
+        # Fallback for unpunctuated STT blobs: break softly on Hinglish pivot words
+        parts = [p.strip() for p in re.split(r"\b(?=(?:actually|wait|waise|aur\s+haan|also|baad\s+mein|chalo|okay\s+then|accha\s+suno)\b)", clean, flags=re.IGNORECASE) if p.strip()]
+    if len(parts) <= 1:
+        return clean
+    return "\n".join(f"[{i}] {p}" for i, p in enumerate(parts, start=1))
+
+
 def extract_commitments(
     transcript: str,
     now_ist_iso: str,
@@ -59,6 +76,9 @@ def extract_commitments(
         "(Devanagari Hindi, Hinglish, English, regional languages). Ignore casual chatter.\n\n"
         "RULES:\n"
         "1. Multi-item extraction: If a speech contains 2, 3, or 4 separate commitments/events, emit ALL of them as separate objects in `items[]`.\n"
+        "1b. Multi-person & family plans: Concrete casual plans agreed with family/friends/sister/roommates "
+        "(e.g. 'let's have dinner at 7', 'chalo 7 baje dinner karte hain', 'we'll go shopping at 5 PM', 'movie at 8 tonight') "
+        "ARE real commitments — extract them with `direction: 'outbound'` and exact IST time.\n"
         "2. Dangling fragment guard: If the VERY END of `Transcript` is an incomplete half-sentence with a time but NO action/object "
         "(e.g. 'आज तो मुझे 6:00 बजे तक शाम के।'), SKIP it — do NOT invent vague titles like 'Send something by 6 PM'. The next chunk will complete it.\n"
         "3. Cross-chunk stitching & `is_update`: If `Previous chunk context` ends with a time phrase (like 'आज तो मुझे 6:00 बजे तक शाम के।') "
@@ -80,14 +100,30 @@ def extract_commitments(
         "find the best matching task in `Open commitments`, set `matched_existing_id` to its ID, set `is_reschedule: true`, "
         "and resolve the NEW IST `due_iso`.\n"
         "10. Pure chatter: Return `{\"conversation_type\": \"chatter\", \"items\": []}` ONLY if zero sentences have any task, payment, call, visit, reminder, question, or promise-like filler.\n"
-        "11. IST times (+05:30): aaj/आज=same day, kal/कल=+1 day, parso/परसों=+2 days. Use exact spoken clock times "
-        "('11 बजे सुबह'->11:00, '6:00 बजे शाम'->18:00, '3 बजे'->15:00).\n\n"
+        "11. IST times & Indian time-of-day slots (+05:30): aaj/आज=same day, kal/कल=+1 day, parso/परसों=+2 days. "
+        "Use exact spoken clock times first ('dinner at 7'->19:00, '11 बजे सुबह'->11:00, '6:00 बजे शाम'->18:00, '3 बजे'->15:00). "
+        "When NO clock number is given, map Indian time-of-day words to natural slots: "
+        "subah/morning/सुबह -> 09:00, dopahar/afternoon/दोपहर -> 14:00, shaam/evening/शाम -> 18:00, raat/night/रात/dinner/डिनर -> 21:00. "
+        "If neither a clock time nor time-of-day word is mentioned, set `due_iso` to that date at `00:00:00+05:30` (or null).\n\n"
         "12. Important Notes (non-schedule memory): If the speech contains genuinely useful facts worth remembering "
         "(phone numbers, Wi-Fi passwords, doctor advice, preferences, specs, addresses, decisions) that are NOT a calendar task, "
         "add them to `notes[]` with keys `title`, `content`, `category` ('contact'|'health'|'preference'|'reference'|'idea'|'general').\n"
-        "13. Active Clarification: If a task/request is missing a critical detail (what, where, when/time, who, which company/role, or amount), "
-        "set `clarification_question` to ONE short, friendly question asking ONLY for the missing detail(s) (e.g. 'Kal kis time call karna hai?' or 'Which company and role is this interview for?'). Otherwise null.\n\n"
+        "13. Silent by default (`clarification_question`): Do NOT interrupt casual conversations, phone calls, or self-talk with 'kab/kaha' questions. "
+        "Set `clarification_question` to null unless the speaker explicitly addressed Pakka and asked for help.\n"
+        "14. Addressee (`addressed_to_pakka`): Set `addressed_to_pakka` true ONLY if the speaker is directly talking to Pakka "
+        "(e.g. 'Hey Pakka...', 'Pakka, what is free tomorrow?', 'Pakka prepare my interview doc') — NOT casual chatter with a sister, friend, or phone call.\n"
+        "15. Long multi-person conversations (time anchoring & latest-time-wins): "
+        "Scan EVERY numbered line `[1]`, `[2]`, ... so no time buried in the middle of chatter is missed. "
+        "Bind each clock time or time-of-day STRICTLY to the task in its own clause — never bleed a time from one plan onto another. "
+        "If a later line revises an earlier plan's time (e.g. [2] 'dinner at 7' ... [8] 'actually let's make it 8:30'), "
+        "emit ONE item using the LATEST agreed time (20:30), or set `matched_existing_id` + `is_reschedule: true` if that plan is already in Open commitments. "
+        "Include ONLY the relevant clause(s) with the final time inside `quote`.\n"
+        "16. Clashes must ALWAYS both be scheduled: Two DIFFERENT tasks at the same clock time "
+        "(e.g. 'Dentist at 10 AM' and 'Pay electricity bill at 10 AM') are a COLLISION — NEVER merge them using `matched_existing_id`! "
+        "Emit the new task with `matched_existing_id: null` so BOTH appear on the Calendar side-by-side. "
+        "Only set `matched_existing_id` when clearly referring to the exact same task.\n\n"
         "Return STRICT JSON ONLY with keys `conversation_type` ('commitment'|'filler'|'chatter'|'question'|'note'), "
+        "`addressed_to_pakka` (bool), "
         "`items` (array of objects with keys: "
         "`title`, `quote`, `direction` ('outbound'|'inbound'), `counterparty`, `due_iso` (ISO+05:30 or null), "
         "`matched_existing_id` (id or null), `is_update` (bool), `is_reschedule` (bool), `collision_with_id` (id or null)), "
@@ -103,14 +139,15 @@ def extract_commitments(
     tmrw_str = (_now_dt + timedelta(days=1)).strftime("%Y-%m-%d")
     parso_str = (_now_dt + timedelta(days=2)).strftime("%Y-%m-%d")
 
-    prev_block = f'Previous chunk context (last 60s): "{recent_context}"\n' if recent_context else ""
+    formatted_transcript = _format_numbered_sentences(transcript)
+    prev_block = f'Recent conversation window (last 3 min, chronological):\n{recent_context}\n\n' if recent_context else ""
     user_prompt = (
         f"Current IST time: {now_ist_iso}\n"
         f"Date lookup: aaj/आज/today = {today_str} | kal/कल/tomorrow = {tmrw_str} | parso/परसों = {parso_str}\n"
         f"{prev_block}"
         f"Open commitments: {json.dumps(open_summary, ensure_ascii=False)}\n"
-        f'Transcript: "{transcript}"\n\n'
-        'Return STRICT JSON: {"conversation_type": "commitment"|"filler"|"chatter", "items": [...]}.'
+        f"Transcript:\n{formatted_transcript}\n\n"
+        'Return STRICT JSON: {"conversation_type": "commitment"|"filler"|"chatter"|"question"|"note", "addressed_to_pakka": bool, "items": [...], "notes": [...], "clarification_question": null}.'
     )
 
     try:
@@ -148,6 +185,7 @@ def extract_commitments(
             "items": items,
             "notes": notes,
             "conversation_type": conv_type,
+            "addressed_to_pakka": bool(parsed.get("addressed_to_pakka", False)),
             "clarification_question": clarification_q,
         }
     except Exception as exc:
@@ -155,6 +193,7 @@ def extract_commitments(
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "extract_commitments", latency, "error", str(exc))
         return {
             "conversation_type": "chatter",
+            "addressed_to_pakka": False,
             "items": [],
             "notes": [],
             "clarification_question": None,
@@ -210,18 +249,22 @@ def generate_debrief_script(
     outbound: List[Dict[str, Any]],
     inbound: List[Dict[str, Any]],
     language_code: str = "hi-IN",
+    tomorrow_needs_time: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, str]:
     """Synthesize structured 9 PM IST markdown debrief + crisp spoken script."""
     t0 = time.perf_counter()
     client = get_sarvam_client()
+    needs_time = tomorrow_needs_time or []
 
     system_prompt = (
         "You are Pakka's crisp 9 PM IST nightly debrief writer. "
         "Return STRICT JSON ONLY with keys:\n"
         '{"summary_markdown": "...", "spoken_script": "..."}\n'
         "- summary_markdown: short structured markdown with sections: "
-        "1. Locked Outbound, 2. Owed to You (Inbound), 3. Polite Fillers Filtered, 4. Collisions / Deferral Watch.\n"
+        "1. Locked Outbound, 2. Owed to You (Inbound), 3. Polite Fillers Filtered, 4. Collisions / Deferral Watch, "
+        "5. Tomorrow — Needs a Time Slot (list items missing a clock time so the user can slot them cleanly tomorrow).\n"
         "- spoken_script: 2-4 natural spoken sentences (max 380 characters), warm and direct, NO markdown or emojis. "
+        "If there are items in Tomorrow — Needs a Time Slot, briefly mention how many need a time tomorrow. "
         f"Write spoken_script naturally in { 'Hinglish (simple English+Hindi)' if language_code == 'hi-IN' else 'clear simple English' } "
         "(it will be translated if another Indian language is selected)."
     )
@@ -230,12 +273,15 @@ def generate_debrief_script(
         "stats": stats,
         "outbound": [{"title": c["title"], "due_iso": c.get("due_iso"), "deferral_count": c.get("deferral_count", 0)} for c in outbound[:8]],
         "inbound": [{"title": c["title"], "counterparty": c.get("counterparty"), "due_iso": c.get("due_iso")} for c in inbound[:8]],
+        "tomorrow_needs_time": [{"title": c["title"], "due_iso": c.get("due_iso")} for c in needs_time[:8]],
     }
 
     payload_text = (
-        f"Stats: locked={stats['locked']}, inbound={stats['inbound']}, fillers_blocked={stats['fillers_blocked']}, collisions={stats['collisions']}\n"
+        f"Stats: locked={stats['locked']}, inbound={stats['inbound']}, fillers_blocked={stats['fillers_blocked']}, "
+        f"collisions={stats['collisions']}, tomorrow_needs_time={len(needs_time)}\n"
         f"Outbound tasks: {json.dumps(payload['outbound'], ensure_ascii=False)}\n"
-        f"Inbound owed to user: {json.dumps(payload['inbound'], ensure_ascii=False)}\n\n"
+        f"Inbound owed to user: {json.dumps(payload['inbound'], ensure_ascii=False)}\n"
+        f"Tomorrow items needing a specific time: {json.dumps(payload['tomorrow_needs_time'], ensure_ascii=False)}\n\n"
         'Return JSON with keys "summary_markdown" and "spoken_script".'
     )
 
@@ -252,20 +298,22 @@ def generate_debrief_script(
         parsed = _parse_json_safely(resp.choices[0].message.content or "{}")
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "generate_debrief", latency, "ok", language_code)
-        md = parsed.get("summary_markdown") or _fallback_debrief_md(stats, outbound, inbound)
+        md = parsed.get("summary_markdown") or _fallback_debrief_md(stats, outbound, inbound, needs_time)
         script = parsed.get("spoken_script") or (
             f"Aaj {stats['locked']} pakka tasks lock hue, {stats['inbound']} promises dusron se due hain, "
             f"aur {stats['fillers_blocked']} polite fillers filter ho gaye."
+            + (f" Kal ke {len(needs_time)} tasks ko time slot chahiye." if needs_time else "")
         )
         return {"summary_markdown": md, "spoken_script": script[:450]}
     except Exception as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "generate_debrief", latency, "fallback", str(exc))
         return {
-            "summary_markdown": _fallback_debrief_md(stats, outbound, inbound),
+            "summary_markdown": _fallback_debrief_md(stats, outbound, inbound, needs_time),
             "spoken_script": (
                 f"Tonight's Pakka debrief: {stats['locked']} commitments locked, {stats['inbound']} owed to you, "
                 f"{stats['fillers_blocked']} polite fillers filtered, and {stats['collisions']} collisions flagged."
+                + (f" {len(needs_time)} items for tomorrow still need a time slot." if needs_time else "")
             ),
         }
 
@@ -274,12 +322,15 @@ def _fallback_debrief_md(
     stats: Dict[str, int],
     outbound: List[Dict[str, Any]],
     inbound: List[Dict[str, Any]],
+    tomorrow_needs_time: List[Dict[str, Any]] | None = None,
 ) -> str:
     out_lines = [f"- {c['title']} ({c.get('due_iso') or 'TBD'})" for c in outbound[:6]] or ["- None locked yet."]
     in_lines = [f"- {c['title']} — {c.get('counterparty') or 'Unknown'}" for c in inbound[:6]] or ["- None pending."]
+    tmrw_lines = [f"- {c['title']}" for c in (tomorrow_needs_time or [])[:6]] or ["- All tomorrow items have time slots."]
     return (
         "## 1. Locked Outbound\n" + "\n".join(out_lines)
         + "\n\n## 2. Owed to You (Inbound)\n" + "\n".join(in_lines)
         + f"\n\n## 3. Polite Fillers Filtered\n- {stats['fillers_blocked']} dropped automatically by Sarvam Prism."
         + f"\n\n## 4. Collisions / Deferral Watch\n- {stats['collisions']} schedule collisions detected."
+        + "\n\n## 5. Tomorrow — Needs a Time Slot\n" + "\n".join(tmrw_lines)
     )

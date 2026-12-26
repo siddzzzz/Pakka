@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
+import re
 from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
@@ -13,7 +14,59 @@ from backend.services.assistant_service import answer_schedule_question
 from backend.services.cowork_service import build_calendar_and_wa_links, generate_first_mile_pack
 from backend.services.llm_service import extract_commitments, force_extract_commitments
 from backend.services.prism_service import evaluate_deferral_risk, evaluate_sincerity
+from backend.services.translate_service import translate_text
 from backend.services.tts_service import synthesize_speech
+
+_INDIC_SCRIPT_RANGES = (
+    (0x0B80, 0x0BFF, "ta-IN"),  # Tamil
+    (0x0C00, 0x0C7F, "te-IN"),  # Telugu
+    (0x0C80, 0x0CFF, "kn-IN"),  # Kannada
+    (0x0D00, 0x0D7F, "ml-IN"),  # Malayalam
+    (0x0980, 0x09FF, "bn-IN"),  # Bengali
+    (0x0A80, 0x0AFF, "gu-IN"),  # Gujarati
+    (0x0A00, 0x0A7F, "pa-IN"),  # Gurmukhi / Punjabi
+    (0x0B00, 0x0B7F, "od-IN"),  # Odia
+    (0x0900, 0x097F, "hi-IN"),  # Devanagari (Hindi default; keeps mr-IN if caller selected mr-IN)
+)
+
+_STOP_WORDS = {
+    "the", "and", "for", "with", "from", "that", "this", "have", "will", "task", "plan",
+    "today", "tomorrow", "kal", "aaj", "parso", "hai", "hain", "karna", "kar", "baje",
+    "morning", "evening", "night", "subah", "shaam", "raat", "send", "pay", "get",
+}
+
+
+def detect_indic_language(text: str, fallback_lang: str = "hi-IN") -> str:
+    """Detect Indian language from Unicode script so typed or STT text auto-routes to Mayura & Bulbul."""
+    counts: Dict[str, int] = {}
+    for ch in text or "":
+        cp = ord(ch)
+        for lo, hi, code in _INDIC_SCRIPT_RANGES:
+            if lo <= cp <= hi:
+                counts[code] = counts.get(code, 0) + 1
+                break
+    if not counts:
+        return fallback_lang or "en-IN"
+    top_code = max(counts, key=counts.get)
+    # Preserve Marathi if caller explicitly chose mr-IN and text uses Devanagari
+    if top_code == "hi-IN" and fallback_lang == "mr-IN":
+        return "mr-IN"
+    return top_code
+
+
+def _titles_share_subject(title_a: str, title_b: str) -> bool:
+    """
+    Guard against LLM accidentally merging two DIFFERENT colliding tasks (e.g. Dentist vs Bill
+    both at 10 AM) under `matched_existing_id`. Only allow merge/reschedule when meaningful words overlap.
+    """
+    def _tokens(s: str) -> set[str]:
+        words = re.findall(r"[a-zA-Z0-9\u0900-\u0D7F]+", (s or "").lower())
+        return {w for w in words if len(w) > 2 and w not in _STOP_WORDS}
+
+    ta, tb = _tokens(title_a), _tokens(title_b)
+    if not ta or not tb:
+        return True
+    return bool(ta & tb)
 
 PROTECTED_KEYWORDS = (
     "tuition", "tution", "coaching", "class", "lecture", "exam", "test", "quiz",
@@ -28,9 +81,105 @@ def is_protected_commitment(title: str) -> bool:
     return any(k in low for k in PROTECTED_KEYWORDS)
 
 
+_TIME_SLOT_RULES = (
+    (("subah", "morning", "सुबह", "savere", "सवेरे"), "09:00:00"),
+    (("dopahar", "afternoon", "दोपहर"), "14:00:00"),
+    (("shaam", "evening", "शाम", "saanjh"), "18:00:00"),
+    (("raat", "night", "रात", "tonight", "dinner", "डिनर", "sone se pehle"), "21:00:00"),
+)
+
+_WAKE_RE = re.compile(
+    r"(?:^|\b)(?:hey|hi|ok|okay|arre|arey|suno|listen)\s+pakka\b|^\s*pakka\s*[,:?]|हे\s*पक्का|सुनो\s*पक्का|^\s*पक्का\s*[,:?]",
+    re.IGNORECASE,
+)
+
+# Direct first-person assistant requests (spoken in Hinglish/Hindi/English even without saying "Hey Pakka")
+_DIRECT_HELP_RE = re.compile(
+    r"(?:help\s+kar\s*(?:do|de|dena)|help\s+कर\s*(?:दो|दे|देना)|madad\s+kar|मदद\s+कर|"
+    r"taiyar(?:i)?\s+kar|तैयार(?:ी)?\s+कर|bata\s*(?:do|de)|बता\s*(?:दो|दे)|"
+    r"samjha\s*(?:do|de)|समझा\s*(?:दो|दे)|"
+    r"(?:prepare|prep)\s+(?:a|an|my|the|karne|करने)|help\s+me\s+(?:prepare|with)|"
+    r"interview\s+(?:mein|में)\s+help|prep\s+doc|research\s+(?:on|about|for))",
+    re.IGNORECASE,
+)
+
+
+def is_addressed_to_pakka(text: str, source_type: str = "ambient_mic", llm_flagged: bool = False) -> bool:
+    """
+    Distinguish direct requests to Pakka from mumbling, phone calls, or talking with family/friends.
+    Casual Hinglish 'haan yaar pakka milte hain' does NOT match the wake regex.
+    Explicit first-person help/prep requests ('mujhe ... help kar do') DO trigger directly.
+    """
+    if source_type == "manual_text":
+        return True
+    if _WAKE_RE.search(text or ""):
+        return True
+    if _DIRECT_HELP_RE.search(text or ""):
+        return True
+    return bool(llm_flagged)
+
+
+def resolve_indian_time_slot(text: str, now_iso: str, existing_due_iso: str | None = None) -> str | None:
+    """
+    Deterministic IST time-slot fallback for natural Indian phrases:
+      - subah/morning -> 09:00
+      - dopahar/afternoon -> 14:00
+      - shaam/evening -> 18:00
+      - raat/night/tonight/dinner -> 21:00
+    Respects any explicit clock time (e.g. 'dinner at 7' -> 19:00) and any existing non-midnight due_iso.
+    """
+    if existing_due_iso and "T00:00:00" not in existing_due_iso:
+        return existing_due_iso
+
+    low = (text or "").lower()
+    try:
+        base_dt = datetime.fromisoformat(existing_due_iso) if existing_due_iso else datetime.fromisoformat(now_iso)
+    except Exception:
+        return existing_due_iso
+
+    # Pick target date if no existing date was resolved
+    if not existing_due_iso:
+        if any(k in low for k in ("parso", "परसों", "day after tomorrow")):
+            base_dt = base_dt + timedelta(days=2)
+        elif any(k in low for k in ("kal", "कल", "tomorrow")):
+            base_dt = base_dt + timedelta(days=1)
+
+    date_part = base_dt.strftime("%Y-%m-%d")
+
+    # Prefer explicit clock time when spoken (e.g. 'dinner at 7' -> 19:00, '7 baje' -> 19:00)
+    m = _EXPLICIT_CLOCK_RE.search(low)
+    if m:
+        hr = int(m.group(1))
+        mn = int(m.group(2) or 0)
+        ampm = m.group(3).lower()
+        is_pm_ctx = any(k in low for k in ("raat", "night", "shaam", "evening", "dinner", "डिनर", "रात", "शाम", "dopahar"))
+        if ampm == "pm" and hr < 12:
+            hr += 12
+        elif ampm in ("baje", "बजे") and hr < 12 and is_pm_ctx:
+            hr += 12
+        elif ampm == "am" and hr == 12:
+            hr = 0
+        if 0 <= hr <= 23 and 0 <= mn <= 59:
+            return f"{date_part}T{hr:02d}:{mn:02d}:00+05:30"
+
+    # Otherwise apply Indian time-of-day slot
+    for keywords, clock in _TIME_SLOT_RULES:
+        if any(k in low for k in keywords):
+            return f"{date_part}T{clock}+05:30"
+
+    return existing_due_iso
+
+
+_EXPLICIT_CLOCK_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|baje|बजे)\b", re.IGNORECASE)
+
+
 def is_prep_request(text: str) -> bool:
     low = (text or "").lower()
-    verbs = ("prep", "prepare", "research", "guide", "document", "brief", "doc", "notes", "help me with", "taiyari", "तैयारी", "बना दो", "बना दे")
+    verbs = (
+        "prep", "prepare", "research", "guide", "document", "brief", "doc", "notes",
+        "help", "madad", "मदद", "taiyari", "तैयारी", "तैयार", "बना दो", "बना दे",
+        "कर दो", "कर दे", "kar do", "kar de", "questions", "ask", "search", "look up", "find out", "tell me about",
+    )
     topics = ("interview", "इंटरव्यू", "bill", "passport", "visa", "tax", "itr", "exam", "rent")
     return any(v in low for v in verbs) and any(t in low for t in topics)
 
@@ -127,6 +276,7 @@ def process_utterance(
                -> SQLite persistence + WS events
     """
     clean = (transcript or "").strip()
+    detected_lang = detect_indic_language(clean, fallback_lang=detected_lang)
     now_iso = now_ist_iso()
     events_emitted: List[Dict[str, Any]] = []
 
@@ -139,17 +289,28 @@ def process_utterance(
     )
     open_dicts = [serialize_commitment(c) for c in open_rows]
 
-    # Pull previous utterance from the last 60s to stitch split 25s speech chunks cleanly (skip for isolated emails/docs)
+    # Pull rolling last 3 minutes of utterances (up to 4 turns, 900 chars) so timings
+    # mentioned earlier in a multi-person chat aren't lost across chunk boundaries.
     recent_context = ""
     if use_recent_context:
-        last_utt = db.query(UtteranceLog).order_by(UtteranceLog.timestamp_ist.desc()).first()
-        if last_utt:
+        recent_rows = (
+            db.query(UtteranceLog)
+            .order_by(UtteranceLog.timestamp_ist.desc())
+            .limit(4)
+            .all()
+        )
+        kept_lines: List[str] = []
+        now_dt = datetime.fromisoformat(now_iso)
+        for u in reversed(recent_rows):
             try:
-                age_sec = (datetime.fromisoformat(now_iso) - datetime.fromisoformat(last_utt.timestamp_ist)).total_seconds()
-                if 0 <= age_sec <= 60:
-                    recent_context = (last_utt.transcript_text or "")[-300:]
+                age_sec = (now_dt - datetime.fromisoformat(u.timestamp_ist)).total_seconds()
+                if 0 <= age_sec <= 180 and (u.transcript_text or "").strip():
+                    hhmm = u.timestamp_ist[11:16] if len(u.timestamp_ist) >= 16 else ""
+                    kept_lines.append(f"[{hhmm}] {(u.transcript_text or '').strip()[:220]}")
             except Exception:
-                pass
+                continue
+        if kept_lines:
+            recent_context = "\n".join(kept_lines)[-900:]
 
     extraction = extract_commitments(clean, now_iso, open_dicts, recent_context=recent_context)
     if isinstance(extraction, dict):
@@ -157,11 +318,15 @@ def process_utterance(
         extracted_notes = extraction.get("notes") or []
         clarification_q = extraction.get("clarification_question")
         conv_type = str(extraction.get("conversation_type") or "chatter")
+        llm_addressed = bool(extraction.get("addressed_to_pakka", False))
     else:
         extracted = extraction or []
         extracted_notes = []
         clarification_q = None
         conv_type = "commitment" if extracted else "chatter"
+        llm_addressed = False
+
+    addressed = is_addressed_to_pakka(clean, source_type=source_type, llm_flagged=llm_addressed)
 
     saved_notes: List[Dict[str, Any]] = []
     best_classification = "none"
@@ -197,14 +362,22 @@ def process_utterance(
             }
         )
 
-    # Active Agent Prep trigger: if the user directly asks to prep/research (e.g. "make an interview prep doc for Razorpay")
-    # run Research & Prep immediately and return it inside assistant_reply (spoken via Bulbul!).
-    if is_prep_request(clean):
+    # Active Agent Prep trigger: run live web research ONLY when directly typed or actively addressed to Pakka
+    if is_prep_request(clean) and (addressed or source_type == "manual_text"):
         pack = research_and_prepare_task(title=clean[:90], counterparty=None, due_iso=None, draft_text=clean)
+        web_n = int(pack.get("web_sources_count") or 0)
         answer_msg = (
-            f"Maine iske liye prep brief ready kar diya hai — neeche dekh ya download kar sakte ho!"
-            if detected_lang == "hi-IN"
-            else "I've prepared your brief and action checklist — view or download it right below!"
+            f"Maine {web_n} live web results ke saath prep brief ready kar diya hai — neeche dekh ya download kar sakte ho!"
+            if (detected_lang == "hi-IN" and web_n > 0)
+            else (
+                "Maine iske liye prep brief ready kar diya hai — neeche dekh ya download kar sakte ho!"
+                if detected_lang == "hi-IN"
+                else (
+                    f"I searched the web ({web_n} live sources) and prepared your brief below — view or download it!"
+                    if web_n > 0
+                    else "I've prepared your brief and action checklist — view or download it right below!"
+                )
+            )
         )
         tts = synthesize_speech(answer_msg, language_code=detected_lang)
         assistant_reply = {
@@ -239,8 +412,8 @@ def process_utterance(
             "assistant_reply": assistant_reply,
         }
 
-    # Personal Assistant mode: answer schedule / free-time questions directly and speak via Bulbul
-    if conv_type == "question" and not extracted:
+    # Personal Assistant mode: ONLY answer aloud if user actively addressed Pakka or typed directly
+    if conv_type == "question" and not extracted and addressed:
         assistant_reply = answer_schedule_question(db, clean, language_code=detected_lang, speak=True)
         utt = UtteranceLog(
             id=utterance_id,
@@ -290,15 +463,19 @@ def process_utterance(
             title = (item.get("title") or quote[:64]).strip()
             direction = item.get("direction") if item.get("direction") in ("outbound", "inbound") else "outbound"
             counterparty = item.get("counterparty") or ("Self" if direction == "outbound" else "Contact")
-            due_iso = item.get("due_iso")
+            # Strictly scope time fallback to the item's own tight quote first so timings
+            # from other tasks in a long multi-person chat never cross-contaminate!
+            due_iso = resolve_indian_time_slot(quote, now_iso, item.get("due_iso"))
+            if not due_iso and len(extracted) == 1:
+                due_iso = resolve_indian_time_slot(clean, now_iso, None)
             matched_id = item.get("matched_existing_id")
             is_reschedule = bool(item.get("is_reschedule"))
             is_update = bool(item.get("is_update"))
 
-            # Handle cross-chunk completion/update merging into an existing incomplete commitment
+            # Handle cross-chunk completion/update merging ONLY when it's genuinely the same task
             if matched_id and is_update and not is_reschedule:
                 existing = db.query(Commitment).filter(Commitment.id == matched_id).first()
-                if existing:
+                if existing and _titles_share_subject(existing.title, title):
                     if title:
                         existing.title = title
                     if counterparty:
@@ -338,10 +515,10 @@ def process_utterance(
                         best_scores = gate["scores"]
                     continue
 
-            # Handle conversational reschedule on an existing commitment
+            # Handle conversational reschedule ONLY when it genuinely refers to the same task
             if matched_id and is_reschedule:
                 existing = db.query(Commitment).filter(Commitment.id == matched_id).first()
-                if existing:
+                if existing and _titles_share_subject(existing.title, title):
                     # Clear old collision partners pointing to this item before moving
                     old_partners = db.query(Commitment).filter(Commitment.collision_with_id == existing.id).all()
                     for p in old_partners:
@@ -420,6 +597,13 @@ def process_utterance(
             if cls == "hard":
                 cowork_data = generate_first_mile_pack(title, quote, direction, counterparty, due_iso)
 
+            localized_draft = None
+            localized_lang = None
+            if cowork_data.get("cowork_draft_text") and detected_lang not in ("en-IN", "hi-IN"):
+                tr = translate_text(cowork_data["cowork_draft_text"], target_language_code=detected_lang)
+                localized_draft = tr.get("translated_text")
+                localized_lang = detected_lang
+
             c = Commitment(
                 id=f"cmt_{uuid.uuid4().hex[:10]}",
                 utterance_id=utterance_id,
@@ -433,6 +617,8 @@ def process_utterance(
                 deferral_risk_prob=0.0,
                 collision_with_id=collision_id,
                 cowork_draft_text=cowork_data.get("cowork_draft_text"),
+                cowork_draft_localized=localized_draft,
+                localized_lang=localized_lang,
                 gcal_url=cowork_data.get("gcal_url"),
                 whatsapp_url=cowork_data.get("whatsapp_url"),
                 ics_payload=cowork_data.get("ics_payload"),
@@ -452,13 +638,16 @@ def process_utterance(
                 other_title = other.title if other else "another task"
                 t_label = _fmt_time_short(c.due_iso)
                 alert_msg = (
-                    f"Arre! {t_label} pe '{c.title}' aur '{other_title}' overlap kar rahe hain — ek ko shift kar lein?"
+                    f"Dono Calendar pe save ho gaye — {t_label} pe '{c.title}' aur '{other_title}' overlap kar rahe hain. Chaaho toh baad mein shift kar sakte ho."
                     if detected_lang == "hi-IN"
-                    else f"Heads up! At {t_label}, '{c.title}' overlaps with '{other_title}' — want to move one?"
+                    else f"Both are scheduled at {t_label} — '{c.title}' overlaps with '{other_title}'. You can shift either anytime on your Calendar."
                 )
+                if detected_lang not in ("hi-IN", "en-IN"):
+                    alert_msg = translate_text(alert_msg, target_language_code=detected_lang).get("translated_text") or alert_msg
                 audio_b64 = None
                 audio_fmt = "mp3"
-                if source_type in ("ambient_mic", "manual_text", "demo_replay"):
+                # Only speak aloud when actively addressed or typed directly — never interrupt family/phone calls
+                if addressed and source_type in ("ambient_mic", "manual_text"):
                     tts = synthesize_speech(alert_msg, language_code=detected_lang)
                     audio_b64 = tts.get("audio_base64")
                     audio_fmt = tts.get("format", "mp3")
@@ -496,22 +685,9 @@ def process_utterance(
                 row.utterance_id = utterance_id
         db.commit()
 
-    # Deterministic safety net: if a newly created task has no exact clock time (None or midnight 00:00),
-    # proactively ask the user for clarity so scheduling stays sharp!
-    if not clarification_q and created_or_updated and source_type in ("ambient_mic", "manual_text"):
-        missing_time = next(
-            (c for c in created_or_updated if not c.due_iso or "T00:00:00" in c.due_iso),
-            None,
-        )
-        if missing_time:
-            clarification_q = (
-                f"'{missing_time.title}' ke liye exact time ya details batao (kab/kahan), toh sahi set kar doon?"
-                if detected_lang == "hi-IN"
-                else f"What time or details should I set for '{missing_time.title}'?"
-            )
-
-    # If the model detected a missing critical detail (when/where/what/who/company), proactively ask & speak!
-    if clarification_q and source_type in ("ambient_mic", "manual_text"):
+    # No unsolicited "kab aur kaha?" interruptions!
+    # Unscheduled tomorrow items are quietly saved and surfaced during the 9 PM End-of-Day Debrief.
+    if clarification_q and addressed and source_type == "manual_text":
         tts = synthesize_speech(clarification_q, language_code=detected_lang)
         assistant_reply = {
             "question": clean,
@@ -519,7 +695,7 @@ def process_utterance(
             "today_free_slots": [],
             "tomorrow_free_slots": [],
             "audio_base64": tts.get("audio_base64"),
-            "audio_format": tts.get("format", "wav"),
+            "audio_format": tts.get("format", "mp3"),
         }
 
     return {

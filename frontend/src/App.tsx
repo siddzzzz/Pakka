@@ -47,7 +47,7 @@ export default function App() {
     { code: 'en-IN', name: 'English (IN)', native: 'English', speaker: 'shubh' },
   ])
   const [selectedLang, setSelectedLang] = useState('hi-IN')
-  const [sttMode, setSttMode] = useState<'dictate' | 'saaras'>('dictate')
+  const [sttMode, setSttMode] = useState<'auto' | 'dictate' | 'saaras'>('auto')
   const [telemetry, setTelemetry] = useState<TelemetrySummary | null>(null)
   const [notes, setNotes] = useState<NoteItem[]>([])
   const [circuitTarget, setCircuitTarget] = useState<Commitment | null>(null)
@@ -602,7 +602,9 @@ export default function App() {
               onUploadDoc={handleUploadDoc}
               busy={busy}
               sttMode={sttMode}
-              onToggleSttMode={() => setSttMode((m) => (m === 'dictate' ? 'saaras' : 'dictate'))}
+              onToggleSttMode={() =>
+                setSttMode((m) => (m === 'auto' ? 'dictate' : m === 'dictate' ? 'saaras' : 'auto'))
+              }
               assistantReply={assistantReply}
               onDismissReply={() => setAssistantReply(null)}
               onSpeakReply={handleSpeakReply}
