@@ -31,6 +31,7 @@ dist/
 *.wav
 *.webm
 *.mp3
+!docs/audio/*.mp3
 *.ogg
 *.m4a
 tmp/
