@@ -20,6 +20,7 @@ import type {
   TelemetrySummary,
 } from './types'
 import { encodeWavFromChunks, isAudioPlaying, playBase64Audio } from './utils/audio'
+import { buildOfflinePreviewState } from './utils/offlinePreview'
 
 const RMS_THRESHOLD = 0.018
 const SPEECH_TRIGGER_MS = 300
@@ -68,6 +69,8 @@ export default function App() {
   const [resolvingId, setResolvingId] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; tone: 'emerald' | 'amber' | 'coral' | 'neutral' } | null>(null)
   const [wsConnected, setWsConnected] = useState(false)
+  const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'waking'>('checking')
+  const [previewActive, setPreviewActive] = useState(false)
 
   // Always-on pause-aware VAD state
   const [micState, setMicState] = useState<MicState>('OFF')
@@ -118,12 +121,30 @@ export default function App() {
         setLedger(led)
         setNotes(nt.notes || [])
       }
+      setBackendStatus('online')
+      setPreviewActive(false)
     } catch {
       // backend may still be starting
     }
   }, [])
 
   useEffect(() => {
+    let cancelled = false
+    const wakeTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setBackendStatus((prev) => (prev === 'online' ? 'online' : 'waking'))
+      }
+    }, 2500)
+
+    api
+      .health()
+      .then(() => {
+        if (!cancelled) setBackendStatus('online')
+      })
+      .catch(() => {
+        if (!cancelled) setBackendStatus('waking')
+      })
+
     api
       .languages()
       .then((res) => {
@@ -132,7 +153,20 @@ export default function App() {
       })
       .catch(() => {})
     refreshAll(true)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(wakeTimer)
+    }
   }, [refreshAll])
+
+  const handleLoadOfflinePreview = () => {
+    const sample = buildOfflinePreviewState()
+    setLedger(sample.ledger)
+    setNotes(sample.notes)
+    setPreviewActive(true)
+    notify('Instant preview loaded — live server syncs automatically once awake', 'neutral')
+  }
 
   // WebSocket live event stream (with exponential backoff & hidden-tab pause for low bandwidth)
   useEffect(() => {
@@ -570,6 +604,25 @@ export default function App() {
 
       {/* Spacious Centered Mobile-First Content */}
       <main className="mx-auto max-w-3xl px-4 pb-28 pt-5 sm:px-6 md:pb-12">
+        {backendStatus === 'waking' && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950">
+            <span>
+              <span className="mr-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-amber-500" />
+              {previewActive
+                ? 'Viewing instant offline preview — waking up free server in the background…'
+                : 'Waking up free server (usually ~20s)… tap Preview to explore instantly.'}
+            </span>
+            {!previewActive && (
+              <button
+                type="button"
+                onClick={handleLoadOfflinePreview}
+                className="shrink-0 rounded-full bg-amber-500 px-3 py-1 text-[11px] font-semibold text-white hover:bg-amber-600"
+              >
+                Preview
+              </button>
+            )}
+          </div>
+        )}
         {!guideDismissed && activeTab === 'live' && ledger.audio_purged_count === 0 && (
           <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-4 py-2.5 text-xs text-emerald-950">
             <span>
