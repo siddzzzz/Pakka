@@ -27,7 +27,7 @@
   <img alt="Indian Languages" src="https://img.shields.io/badge/Indian_Languages-10_%2B_English-18181B" />
   <img alt="Prism Eval" src="https://img.shields.io/badge/Prism_Eval-95.2%25_(0%2F20_false_pos)-10B981" />
   <img alt="Audio Privacy" src="https://img.shields.io/badge/Audio_Saved-0_bytes_(RAM_only)-18181B" />
-  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-39_passing-10B981" />
+  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-154_passing-10B981" />
 </p>
 
 > **One promise:** Pakka removes starting friction without making you passive — it never auto-sends messages, never moves money, and never interrupts family conversations unless you address it.
@@ -62,6 +62,16 @@ Existing to-do apps force manual typing and politely let you hit **Snooze** fore
 | ![Pakka Today tab showing zero-audio-saved ledger, No delay electricity bill, and Saved Notes](docs/today.png) | ![Pakka Calendar tab showing side-by-side 10 AM overlap and Auto-Resolve Overlap button](docs/calendar-overlap.png) |
 | **Activity & Privacy Filter (with 1-Tap `Keep` Rescue)** | **Insights — 11/11 Sarvam Stack & Private Session** |
 | ![Pakka Activity and Privacy Filter showing ignored chat, dropped polite filler, Saved note badge, and Keep button](docs/privacy-filter.png) | ![Pakka Insights tab showing all 11 live Sarvam products, credit guard, and private browser session](docs/insights.png) |
+| **Expanded Card — 1-Tap Actions & `Mayura` Translate** | **60-Second Circuit Breaker (`No delay` Protection)** |
+| ![Expanded commitment card showing Copy, WhatsApp, Google Calendar, .ics download, Mayura translation, and Defer controls](docs/card-expanded.png) | ![60-second Voice Agent Circuit Breaker modal refusing deferral of a protected electricity bill](docs/circuit-breaker.png) |
+
+<p align="center">
+  <img src="docs/overlap-before-after.png" alt="Side-by-side comparison before and after tapping Auto-Resolve Overlap on the 10 AM IST clash" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/mobile-showcase.png" alt="Pakka mobile-first 390x844 interface showing Today ledger and Calendar 10 AM overlap side-by-side" width="92%" />
+</p>
 
 ---
 
@@ -173,7 +183,7 @@ pip install -r requirements.txt
 start-windows.bat
 
 # Verification commands
-python -m unittest tests/test_pakka_core.py -v   # 39 offline unit & API tests
+python -m unittest discover -s tests -v         # 154 offline unit & API tests
 python evals/run_eval.py --saved                 # Re-score 42-case eval + 5-lang audio (0 credits)
 python scripts/audit_score.py                    # Local Sarvam-powered rubric self-audit
 python cowork/pakka_agent.py "Pay BESCOM bill Rs 2450 by tomorrow 6 PM IST"
