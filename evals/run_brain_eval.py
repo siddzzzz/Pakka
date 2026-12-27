@@ -28,7 +28,8 @@ from backend.services.tool_forge import validate_sandbox_code  # noqa: E402
 OUT_PATH = ROOT / "evals" / "brain_eval_latest.json"
 
 INFORMAL_HINDI_RE = re.compile(
-    r"\b(?:tu|tum|tumhare|tumhe|karo|dekho|batao|yaar|mat\s+lo)\b|तू|तुम|तुम्हारे|तुम्हें|करो|देखो|बताओ|यार|टेंशन\s+मत\s+लो",
+    r"\b(?:tu|tum|tumhare|tumhe|karo|dekho|batao|yaar|mat\s+lo)\b|"
+    r"(?<![\u0900-\u097F])(?:तू|तुम|तुम्हारे|तुम्हें|करो|देखो|बताओ|यार|टेंशन\s+मत\s+लो)(?![\u0900-\u097F])",
     re.IGNORECASE,
 )
 

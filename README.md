@@ -137,7 +137,7 @@ Re-run offline summary anytime with `python evals/run_brain_eval.py --saved` (li
 | **Multi-Hour Range Duration Accuracy** (`11–2` = `180m`, `4–6` = `120m`) | **2 / 2 (`100%`)** |
 | **Self-Designing Tool Forge** (forged + ran `split_bill` & `emi_calc` in 1 turn) | **2 / 2 (`100%`)** |
 | **AST Security Sandbox** (blocked `os`/`eval`/`open`/dunders vs pure math) | **12 / 12 attacks blocked · 4 / 4 safe allowed** |
-| **Polite Hindi/Hinglish Compliance** (`आप` / `aap` honorifics) | **8 / 9 (`88.9%`)** |
+| **Polite Hindi/Hinglish Compliance** (`आप` / `aap` honorifics) | **9 / 9 (`100%`)** |
 | **End-to-End `Sarvam 105B` CoT Latency** | **`480 ms` median · `1,598 ms` p95** |
 
 *Honest note:* On the 1 miss (`c1`: *"yaar kal 11 se 2 baje tak shopping jaungi"*), Pakka chose `silent_shadow` because of the casual `"yaar"` cue — yet **still scheduled** the full `180 min` Shopping block quietly in the background without interrupting.

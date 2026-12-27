@@ -1,4 +1,4 @@
-import { ArrowRight, MessageCircle, Phone, Play, Plus, Shield, Sparkles, Trash2, UserPlus, Wrench, Zap } from 'lucide-react'
+import { ArrowRight, Check, Copy, MessageCircle, Phone, Play, Plus, Shield, Sparkles, Trash2, UserPlus, Wrench, Zap } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import type { ContactItem, CustomToolItem, ExcusesMirrorResponse, GapSuggestionResponse, IfThenRuleItem, TrustMemoryResponse } from '../types'
@@ -20,6 +20,42 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
   const [newType, setNewType] = useState<'context' | 'salary' | 'gap' | 'routine'>('context')
   const [cName, setCName] = useState('')
   const [cPhone, setCPhone] = useState('')
+  const [copiedToolId, setCopiedToolId] = useState<string | null>(null)
+  const [toolArgsDraft, setToolArgsDraft] = useState<Record<string, string>>({})
+  const [toolOutput, setToolOutput] = useState<Record<string, { ok: boolean; text: string }>>({})
+  const [runningToolId, setRunningToolId] = useState<string | null>(null)
+
+  function defaultArgsFor(tl: CustomToolItem): string {
+    if (tl.name === 'split_bill') return '{"total": 2400, "tip_pct": 10, "people": 4}'
+    if (tl.name === 'pomodoro_split') return '{"minutes": 75}'
+    const obj: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(tl.parameters || {})) {
+      obj[k] = v === 'int' || v === 'number' ? 10 : 'sample'
+    }
+    return JSON.stringify(obj)
+  }
+
+  async function handleRunTool(tl: CustomToolItem) {
+    const raw = toolArgsDraft[tl.id] ?? defaultArgsFor(tl)
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(raw || '{}')
+    } catch {
+      setToolOutput((prev) => ({ ...prev, [tl.id]: { ok: false, text: 'Invalid JSON arguments' } }))
+      return
+    }
+    setRunningToolId(tl.id)
+    try {
+      const res = await api.runCustomTool(tl.id, parsed)
+      setToolOutput((prev) => ({ ...prev, [tl.id]: { ok: true, text: JSON.stringify(res.result, null, 2) } }))
+      onNotify(`Ran ${tl.name}`, 'emerald')
+      loadAll()
+    } catch (err) {
+      setToolOutput((prev) => ({ ...prev, [tl.id]: { ok: false, text: err instanceof Error ? err.message : 'Run failed' } }))
+    } finally {
+      setRunningToolId(null)
+    }
+  }
 
   const loadAll = useCallback(async () => {
     try {
@@ -380,10 +416,52 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
                     <summary className="cursor-pointer select-none text-[10px] font-semibold text-[#71717A] hover:text-[#18181B]">
                       View sandboxed code
                     </summary>
-                    <pre className="mt-1 max-h-40 overflow-x-auto rounded-lg bg-[#18181B] p-2.5 font-mono text-[10px] text-emerald-200">
-                      {tl.code}
-                    </pre>
+                    <div className="relative mt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(tl.code).catch(() => {})
+                          setCopiedToolId(tl.id)
+                          window.setTimeout(() => setCopiedToolId((prev) => (prev === tl.id ? null : prev)), 1500)
+                        }}
+                        className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-white/20"
+                      >
+                        {copiedToolId === tl.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        {copiedToolId === tl.id ? 'Copied' : 'Copy'}
+                      </button>
+                      <pre className="max-h-40 overflow-x-auto rounded-lg bg-[#18181B] p-2.5 pr-16 font-mono text-[10px] text-emerald-200">
+                        {tl.code}
+                      </pre>
+                    </div>
                   </details>
+                )}
+
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <input
+                    value={toolArgsDraft[tl.id] ?? defaultArgsFor(tl)}
+                    onChange={(e) => setToolArgsDraft((prev) => ({ ...prev, [tl.id]: e.target.value }))}
+                    className="min-w-[160px] flex-1 rounded-lg border border-[#EAE7E1] bg-white px-2.5 py-1 font-mono text-[10px] text-[#18181B] outline-none focus:border-emerald-500"
+                    aria-label={`${tl.name} JSON arguments`}
+                  />
+                  <button
+                    type="button"
+                    disabled={runningToolId === tl.id}
+                    onClick={() => handleRunTool(tl)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <Play className="h-3 w-3" /> {runningToolId === tl.id ? 'Running…' : 'Run Test'}
+                  </button>
+                </div>
+                {toolOutput[tl.id] && (
+                  <pre
+                    className={`mt-1.5 overflow-x-auto rounded-lg px-2.5 py-1.5 font-mono text-[10px] ${
+                      toolOutput[tl.id].ok
+                        ? 'bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200'
+                        : 'bg-rose-50 text-rose-800 ring-1 ring-rose-200'
+                    }`}
+                  >
+                    {toolOutput[tl.id].text}
+                  </pre>
                 )}
               </div>
             ))
