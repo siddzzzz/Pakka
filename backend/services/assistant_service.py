@@ -116,6 +116,7 @@ def answer_schedule_question(
 ) -> Dict[str, Any]:
     """Answer free-time / schedule questions directly from real SQLite commitments."""
     now = now_ist()
+    now_min = now.hour * 60 + now.minute
     today_str = now.strftime("%Y-%m-%d")
     tmrw_str = (now + timedelta(days=1)).strftime("%Y-%m-%d")
 
@@ -124,16 +125,48 @@ def answer_schedule_question(
     today_free = find_free_slots(db, today_str)
     tmrw_free = find_free_slots(db, tmrw_str)
 
+    # Identify the single next upcoming commitment after current IST time
+    next_upcoming = None
+    for x in today_busy:
+        if not x["is_all_day"] and x["start_min"] >= now_min - 15:
+            next_upcoming = {"day": "Today", "title": x["title"], "time": _fmt_min(x["start_min"]), "counterparty": x["counterparty"]}
+            break
+    if not next_upcoming:
+        for x in tmrw_busy:
+            if not x["is_all_day"]:
+                next_upcoming = {"day": "Tomorrow", "title": x["title"], "time": _fmt_min(x["start_min"]), "counterparty": x["counterparty"]}
+                break
+
+    def _bucket_items(items: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, str]]]:
+        buckets: Dict[str, List[Dict[str, str]]] = {"morning": [], "afternoon": [], "evening": [], "night": []}
+        for x in items:
+            if x["is_all_day"]:
+                continue
+            h = x["start_min"] // 60
+            entry = {"title": x["title"], "time": _fmt_min(x["start_min"])}
+            if h < 12:
+                buckets["morning"].append(entry)
+            elif h < 17:
+                buckets["afternoon"].append(entry)
+            elif h < 20:
+                buckets["evening"].append(entry)
+            else:
+                buckets["night"].append(entry)
+        return buckets
+
     context = {
         "now_ist": now.isoformat(timespec="seconds"),
+        "next_upcoming": next_upcoming,
         "today": {
             "date": today_str,
             "busy": [{"title": x["title"], "time": _fmt_min(x["start_min"]) if not x["is_all_day"] else "All day"} for x in today_busy],
+            "by_time_of_day": _bucket_items(today_busy),
             "free_slots": [s["label"] for s in today_free],
         },
         "tomorrow": {
             "date": tmrw_str,
             "busy": [{"title": x["title"], "time": _fmt_min(x["start_min"]) if not x["is_all_day"] else "All day"} for x in tmrw_busy],
+            "by_time_of_day": _bucket_items(tmrw_busy),
             "free_slots": [s["label"] for s in tmrw_free],
         },
     }
@@ -153,6 +186,7 @@ def answer_schedule_question(
                     "role": "system",
                     "content": (
                         "You are Pakka, a personal schedule assistant. Use ONLY the provided real schedule data. "
+                        "If the user asks what is upcoming / next / agla kaam, lead directly with `next_upcoming`. "
                         f"Keep the answer to 2 short sentences max (plain text, no markdown, no emojis). {style}"
                     ),
                 },
@@ -168,11 +202,18 @@ def answer_schedule_question(
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "assistant_schedule_qa", latency, "ok", question[:60])
     except UPSTREAM_ERRORS as exc:
-        answer = (
-            f"Kal free slots: {', '.join(s['label'] for s in tmrw_free[:3]) or 'poora din open hai'}."
-            if language_code == "hi-IN"
-            else f"Tomorrow you are free during: {', '.join(s['label'] for s in tmrw_free[:3]) or 'the whole day'}."
-        )
+        if next_upcoming:
+            answer = (
+                f"Agla kaam: {next_upcoming['day']} {next_upcoming['time']} pe '{next_upcoming['title']}'."
+                if language_code == "hi-IN"
+                else f"Up next: '{next_upcoming['title']}' {next_upcoming['day'].lower()} at {next_upcoming['time']}."
+            )
+        else:
+            answer = (
+                f"Kal free slots: {', '.join(s['label'] for s in tmrw_free[:3]) or 'poora din open hai'}."
+                if language_code == "hi-IN"
+                else f"Tomorrow you are free during: {', '.join(s['label'] for s in tmrw_free[:3]) or 'the whole day'}."
+            )
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "assistant_schedule_qa", int((time.perf_counter() - t0) * 1000), "degraded", str(exc))
 
     audio_b64 = None

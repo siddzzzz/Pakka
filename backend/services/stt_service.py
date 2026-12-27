@@ -17,17 +17,25 @@ def _normalize_dictate_lang(language_code: str) -> str:
 
 
 def _extract_transcript(resp: Any) -> str:
+    """
+    Strictly extract the spoken transcript string from a Sarvam STT response.
+    Never fall back to `str(resp)` — otherwise empty silence turns into
+    "request_id='...' transcript=''" and pollutes the LLM context window!
+    """
     if resp is None:
         return ""
+    if isinstance(resp, str):
+        return "" if resp.startswith("request_id=") else resp.strip()
     for attr in ("text", "transcript", "output"):
         val = getattr(resp, attr, None)
-        if isinstance(val, str) and val.strip():
+        if isinstance(val, str):
             return val.strip()
     if isinstance(resp, dict):
         for k in ("text", "transcript", "output"):
-            if isinstance(resp.get(k), str) and resp[k].strip():
-                return resp[k].strip()
-    return str(resp).strip()
+            val = resp.get(k)
+            if isinstance(val, str):
+                return val.strip()
+    return ""
 
 
 def transcribe_ephemeral(

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import re
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import datetime, timedelta
+import threading
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Boolean, Column, Float, Integer, String, Text, bindparam, create_engine, event, inspect, text
@@ -15,6 +16,8 @@ IST = ZoneInfo(settings.pakka_timezone)
 
 _SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 current_session_id: ContextVar[str] = ContextVar("pakka_session_id", default="default")
+_CLOCK_LOCK = threading.Lock()
+_SESSION_CLOCK_OFFSETS: dict[str, float] = {}
 
 
 def sanitize_session_id(raw: str | None) -> str:
@@ -28,12 +31,60 @@ def get_current_session_id() -> str:
     return current_session_id.get() or "default"
 
 
-def now_ist() -> datetime:
-    return datetime.now(IST)
+def now_ist(session_id: str | None = None) -> datetime:
+    sid = sanitize_session_id(session_id or get_current_session_id())
+    real = datetime.now(IST)
+    with _CLOCK_LOCK:
+        offset_sec = _SESSION_CLOCK_OFFSETS.get(sid, 0.0)
+    if offset_sec:
+        return real + timedelta(seconds=offset_sec)
+    return real
 
 
-def now_ist_iso() -> str:
-    return now_ist().isoformat(timespec="seconds")
+def now_ist_iso(session_id: str | None = None) -> str:
+    return now_ist(session_id).isoformat(timespec="seconds")
+
+
+def get_session_clock_status(session_id: str | None = None) -> dict:
+    sid = sanitize_session_id(session_id or get_current_session_id())
+    real = datetime.now(IST)
+    with _CLOCK_LOCK:
+        offset_sec = _SESSION_CLOCK_OFFSETS.get(sid, 0.0)
+    eff = real + timedelta(seconds=offset_sec)
+    return {
+        "session_id": sid,
+        "simulated": abs(offset_sec) >= 1.0,
+        "offset_seconds": int(round(offset_sec)),
+        "effective_ist": eff.isoformat(timespec="seconds"),
+        "real_ist": real.isoformat(timespec="seconds"),
+    }
+
+
+def set_session_clock_iso(target_iso: str, session_id: str | None = None) -> dict:
+    sid = sanitize_session_id(session_id or get_current_session_id())
+    dt = datetime.fromisoformat(target_iso)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=IST)
+    dt = dt.astimezone(IST)
+    real = datetime.now(IST)
+    offset_sec = (dt - real).total_seconds()
+    with _CLOCK_LOCK:
+        _SESSION_CLOCK_OFFSETS[sid] = offset_sec
+    return get_session_clock_status(sid)
+
+
+def shift_session_clock_minutes(minutes: int, session_id: str | None = None) -> dict:
+    sid = sanitize_session_id(session_id or get_current_session_id())
+    with _CLOCK_LOCK:
+        _SESSION_CLOCK_OFFSETS[sid] = _SESSION_CLOCK_OFFSETS.get(sid, 0.0) + float(minutes) * 60.0
+    return get_session_clock_status(sid)
+
+
+def reset_session_clock(session_id: str | None = None) -> dict:
+    sid = sanitize_session_id(session_id or get_current_session_id())
+    with _CLOCK_LOCK:
+        _SESSION_CLOCK_OFFSETS.pop(sid, None)
+    return get_session_clock_status(sid)
 
 
 DB_URL = f"sqlite:///{settings.resolved_db_path.as_posix()}"
@@ -76,6 +127,11 @@ class Commitment(Base):
     sincerity_prob = Column(Float, nullable=False, default=0.0)
     deferral_count = Column(Integer, default=0, nullable=False)
     deferral_risk_prob = Column(Float, default=0.0, nullable=False)
+    deferral_history_json = Column(Text, default="[]", nullable=True)
+    proof_summary = Column(Text, nullable=True)
+    proof_verified = Column(Boolean, default=False, nullable=False)
+    accountability_friend = Column(String, nullable=True)
+    completed_at = Column(String, nullable=True)
     collision_with_id = Column(String, nullable=True)
     cowork_draft_text = Column(Text, nullable=True)
     cowork_draft_localized = Column(Text, nullable=True)
@@ -125,7 +181,34 @@ class Note(Base):
     created_at = Column(String, nullable=False)
 
 
-_SCOPED_MODELS = (UtteranceLog, Commitment, DailySummary, Note)
+class IfThenRule(Base):
+    __tablename__ = "if_then_rules"
+
+    id = Column(String, primary_key=True)
+    session_id = Column(String, nullable=False, default="default", index=True)
+    trigger_phrase = Column(String, nullable=False)   # e.g. "Ghar pahunchte hi"
+    trigger_type = Column(String, default="context")  # 'context' | 'salary' | 'gap' | 'routine'
+    action_text = Column(Text, nullable=False)        # e.g. "Call Mummy"
+    counterparty = Column(String, nullable=True)
+    active = Column(Boolean, default=True, nullable=False)
+    last_triggered_at = Column(String, nullable=True)
+    created_at = Column(String, nullable=False)
+
+
+class Contact(Base):
+    __tablename__ = "contacts"
+
+    id = Column(String, primary_key=True)
+    session_id = Column(String, nullable=False, default="default", index=True)
+    name = Column(String, nullable=False)             # Display name, e.g. "Mamma"
+    aliases = Column(Text, default="")                # Comma-separated: "mom,mumma,mummy,maa,मम्मी,माँ"
+    phone = Column(String, nullable=True)             # e.g. "+919876543210"
+    email = Column(String, nullable=True)
+    relation = Column(String, default="family")       # 'family' | 'friend' | 'work' | 'service'
+    created_at = Column(String, nullable=False)
+
+
+_SCOPED_MODELS = (UtteranceLog, Commitment, DailySummary, Note, IfThenRule, Contact)
 
 
 @event.listens_for(OrmSession, "before_flush")
@@ -167,6 +250,8 @@ def reset_session_data(db: OrmSession, session_id: str | None = None) -> dict:
     u_del = db.query(UtteranceLog).filter(UtteranceLog.session_id == sid).delete(synchronize_session=False)
     n_del = db.query(Note).filter(Note.session_id == sid).delete(synchronize_session=False)
     s_del = db.query(DailySummary).filter(DailySummary.session_id == sid).delete(synchronize_session=False)
+    r_del = db.query(IfThenRule).filter(IfThenRule.session_id == sid).delete(synchronize_session=False)
+    ct_del = db.query(Contact).filter(Contact.session_id == sid).delete(synchronize_session=False)
     db.commit()
     return {
         "session_id": sid,
@@ -175,16 +260,18 @@ def reset_session_data(db: OrmSession, session_id: str | None = None) -> dict:
             "utterances": int(u_del or 0),
             "notes": int(n_del or 0),
             "summaries": int(s_del or 0),
+            "rules": int(r_del or 0),
+            "contacts": int(ct_del or 0),
         },
     }
 
 
 def _ensure_session_id_columns() -> None:
-    """Auto-migrate existing local SQLite DB tables to include `session_id` without losing data."""
+    """Auto-migrate existing local SQLite DB tables without losing data."""
     inspector = inspect(engine)
     existing_tables = set(inspector.get_table_names())
     with engine.begin() as conn:
-        for table_name in ("utterance_logs", "commitments", "daily_summaries", "notes"):
+        for table_name in ("utterance_logs", "commitments", "daily_summaries", "notes", "if_then_rules", "contacts"):
             if table_name not in existing_tables:
                 continue
             cols = {col["name"] for col in inspector.get_columns(table_name)}
@@ -195,6 +282,17 @@ def _ensure_session_id_columns() -> None:
             conn.execute(
                 text(f"CREATE INDEX IF NOT EXISTS ix_{table_name}_session_id ON {table_name} (session_id)")
             )
+            if table_name == "commitments":
+                extra_cols = (
+                    ("deferral_history_json", "TEXT DEFAULT '[]'"),
+                    ("proof_summary", "TEXT"),
+                    ("proof_verified", "BOOLEAN NOT NULL DEFAULT 0"),
+                    ("accountability_friend", "VARCHAR"),
+                    ("completed_at", "VARCHAR"),
+                )
+                for col_name, col_def in extra_cols:
+                    if col_name not in cols:
+                        conn.execute(text(f"ALTER TABLE commitments ADD COLUMN {col_name} {col_def}"))
 
 
 def init_db() -> None:

@@ -7,7 +7,7 @@ from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
 
-from backend.db import Commitment, Note, UtteranceLog, get_current_session_id, now_ist, now_ist_iso, reset_session_data
+from backend.db import Commitment, IfThenRule, Note, UtteranceLog, get_current_session_id, now_ist, now_ist_iso, reset_session_data
 from backend.services.cowork_service import build_calendar_and_wa_links
 from backend.services.pipeline import serialize_commitment, serialize_utterance
 
@@ -245,6 +245,119 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
         created_at=now_iso,
     )
     db.add(note)
+
+    # Seed realistic Trust Memory & Excuses Mirror history + 2 sample If-Then rules
+    past_day = (base - timedelta(days=2)).strftime("%Y-%m-%d")
+    hist_rohan_late = Commitment(
+        id=f"cmt_{uuid.uuid4().hex[:10]}",
+        session_id=sid,
+        utterance_id=None,
+        title="API schema draft from Rohan",
+        direction="inbound",
+        counterparty="Rohan",
+        due_iso=f"{past_day}T17:00:00+05:30",
+        status="scheduled",
+        sincerity_prob=0.90,
+        deferral_count=2,
+        deferral_risk_prob=0.72,
+        deferral_history_json=json.dumps([
+            {"reason": "traffic bahut tha, kal dekhunga", "timestamp_ist": f"{past_day}T18:00:00+05:30", "category": "work"},
+            {"reason": "mood nahi hai aaj, tomorrow morning", "timestamp_ist": f"{past_day}T21:00:00+05:30", "category": "work"},
+        ]),
+        created_at=f"{past_day}T10:00:00+05:30",
+    )
+    hist_mom_done = Commitment(
+        id=f"cmt_{uuid.uuid4().hex[:10]}",
+        session_id=sid,
+        utterance_id=None,
+        title="Send train ticket screenshot to Mom",
+        direction="outbound",
+        counterparty="Mom",
+        due_iso=f"{past_day}T19:00:00+05:30",
+        status="completed",
+        completed_at=f"{past_day}T18:20:00+05:30",
+        proof_verified=True,
+        proof_summary="Verified IRCTC ticket confirmation screenshot.",
+        sincerity_prob=0.97,
+        deferral_count=0,
+        deferral_risk_prob=0.0,
+        created_at=f"{past_day}T09:00:00+05:30",
+    )
+    db.add(hist_rohan_late)
+    db.add(hist_mom_done)
+
+    # Seed 2 extra today tasks so Morning 3-Promise Cap triage triggers live on Demo
+    extra_1 = Commitment(
+        id=f"cmt_{uuid.uuid4().hex[:10]}",
+        session_id=sid,
+        utterance_id=None,
+        title="Organize hackathon screenshots folder",
+        direction="outbound",
+        counterparty="Self",
+        due_iso=f"{today}T21:00:00+05:30",
+        status="scheduled",
+        sincerity_prob=0.84,
+        deferral_count=1,
+        deferral_risk_prob=0.48,
+        deferral_history_json=json.dumps([
+            {"reason": "mood nahi hai, kal kar lunga", "timestamp_ist": now_iso, "category": "errand"},
+        ]),
+        created_at=now_iso,
+    )
+    extra_2 = Commitment(
+        id=f"cmt_{uuid.uuid4().hex[:10]}",
+        session_id=sid,
+        utterance_id=None,
+        title="Reply to mentor feedback thread",
+        direction="outbound",
+        counterparty="Ananya",
+        due_iso=f"{today}T16:00:00+05:30",
+        status="scheduled",
+        sincerity_prob=0.88,
+        deferral_count=0,
+        deferral_risk_prob=0.10,
+        created_at=now_iso,
+    )
+    extra_3 = Commitment(
+        id=f"cmt_{uuid.uuid4().hex[:10]}",
+        session_id=sid,
+        utterance_id=None,
+        title="Draft demo script bullet points",
+        direction="outbound",
+        counterparty="Self",
+        due_iso=f"{today}T20:00:00+05:30",
+        status="scheduled",
+        sincerity_prob=0.85,
+        deferral_count=0,
+        deferral_risk_prob=0.12,
+        created_at=now_iso,
+    )
+    db.add(extra_1)
+    db.add(extra_2)
+    db.add(extra_3)
+
+    r1 = IfThenRule(
+        id=f"trg_{uuid.uuid4().hex[:10]}",
+        session_id=sid,
+        trigger_phrase="Ghar pahunchte hi",
+        trigger_type="context",
+        action_text="Call Mom and share tonight's train update",
+        counterparty="Mom",
+        active=True,
+        created_at=now_iso,
+    )
+    r2 = IfThenRule(
+        id=f"trg_{uuid.uuid4().hex[:10]}",
+        session_id=sid,
+        trigger_phrase="Free 15-min gap mile toh",
+        trigger_type="gap",
+        action_text="Send investor pitch deck to Rohan",
+        counterparty="Rohan",
+        active=True,
+        created_at=now_iso,
+    )
+    db.add(r1)
+    db.add(r2)
     db.commit()
 
     utterances = [u_chat, u_filler, u_bill, u_deck, u_inbound, u_soft, u_note]
