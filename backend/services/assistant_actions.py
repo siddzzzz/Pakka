@@ -331,7 +331,12 @@ def _synthesize_universal_answer(
     day_context: str = "",
 ) -> Dict[str, Any]:
     """Use Sarvam 105B grounded strictly in live snippets + full day context (never fabricate live times/prices)."""
-    client = get_sarvam_client()
+    client = None
+    if settings.sarvam_api_key:
+        try:
+            client = get_sarvam_client()
+        except RuntimeError:
+            client = None
     snippets_text = "\n".join(
         f"- {h['label']}: {h['snippet']}" for h in hits[:4]
     ) or "(No live RSS snippets returned.)"
@@ -453,7 +458,12 @@ def _match_open_commitments_to_complete(raw_text: str, open_rows: List[Commitmen
     """
     if not open_rows:
         return []
-    client = get_sarvam_client()
+    client = None
+    if settings.sarvam_api_key:
+        try:
+            client = get_sarvam_client()
+        except RuntimeError:
+            client = None
     if client is not None:
         t0 = time.perf_counter()
         listing = "\n".join(

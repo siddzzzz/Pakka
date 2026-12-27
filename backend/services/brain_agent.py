@@ -210,7 +210,12 @@ def reason_and_plan(
     Returns structured plan with `thought`, `tone`, `addressed`, `should_speak`, `tool_calls[]`, `reply`, `pending_slot`.
     Returns None if LLM client is unavailable or fails (caller falls back gracefully).
     """
-    client = get_sarvam_client()
+    if not settings.sarvam_api_key:
+        return None
+    try:
+        client = get_sarvam_client()
+    except RuntimeError:
+        return None
     if client is None:
         return None
 

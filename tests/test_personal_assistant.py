@@ -259,11 +259,15 @@ class TestPersonalAssistantFixes(unittest.TestCase):
             self.client.post("/api/ingest-text", headers=self.hdr, json={"text": "weather forecast today"})
             self.assertEqual(get_pending_slot("pa_test_session_01")["slot_type"], "city")
             # Long sibling chatter should NOT be treated as a city
-            self.client.post(
-                "/api/ingest-text",
-                headers=self.hdr,
-                json={"text": "arre yaar aaj lunch mein bahut mazaa aaya tha ghar pe"},
-            )
+            with (
+                patch("backend.services.pipeline.extract_commitments", return_value={"conversation_type": "chatter", "items": [], "notes": []}),
+                patch("backend.services.pipeline.evaluate_sincerity", return_value={"classification": "filler", "status": "filler_dropped", "scores": {"hard": 0.02, "soft": 0.08, "filler": 0.90}, "sincerity_prob": 0.02}),
+            ):
+                self.client.post(
+                    "/api/ingest-text",
+                    headers=self.hdr,
+                    json={"text": "arre yaar aaj lunch mein bahut mazaa aaya tha ghar pe"},
+                )
             self.assertIsNotNone(get_pending_slot("pa_test_session_01"))
 
     def test_real_conversation_flights_tickets_and_mark_done(self) -> None:
@@ -363,7 +367,10 @@ class TestPersonalAssistantFixes(unittest.TestCase):
                 )
 
         fake_client = SimpleNamespace(chat=FakeChat())
-        with patch("backend.services.assistant_actions.get_sarvam_client", return_value=fake_client):
+        with (
+            patch.object(settings, "sarvam_api_key", "fake-ci-key"),
+            patch("backend.services.assistant_actions.get_sarvam_client", return_value=fake_client),
+        ):
             out = _synthesize_universal_answer("Delhi to Bangalore flight cost", "flights", [], "hi-IN", "")
 
         self.assertEqual(captured.get("model"), settings.sarvam_llm_model)

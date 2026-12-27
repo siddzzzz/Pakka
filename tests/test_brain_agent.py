@@ -79,7 +79,10 @@ class TestBrainShadowAgent(unittest.TestCase):
         tok = current_session_id.set(self.sid)
         db = SessionLocal()
         try:
-            with patch("backend.services.brain_agent.get_sarvam_client", return_value=SimpleNamespace(chat=FakeChat())):
+            with (
+                patch.object(settings, "sarvam_api_key", "fake-ci-key"),
+                patch("backend.services.brain_agent.get_sarvam_client", return_value=SimpleNamespace(chat=FakeChat())),
+            ):
                 plan = reason_and_plan(db, "yaar go out ho gaya, Noida mein Rangers Doon State dekhni hai", "ambient_mic", "hi-IN")
         finally:
             db.close()

@@ -62,11 +62,18 @@ class TestGameChangersOffline(unittest.TestCase):
         self.client.post("/api/demo/instant", headers=self.hdr, json={"reset_first": True})
         ledger = self.client.get("/api/ledger", headers=self.hdr).json()
         unprotected = next(c for c in ledger["outbound"] if "screenshots" in c["title"].lower())
-        r = self.client.post(
-            f"/api/commitments/{unprotected['id']}/defer",
-            headers=self.hdr,
-            json={"reason": "traffic mein stuck tha"},
-        )
+        fake_risk = {
+            "procrastination_loop": 0.42,
+            "legitimate_reschedule": 0.58,
+            "trigger_circuit_breaker": False,
+            "engine": "mock-prism",
+        }
+        with patch("backend.main.evaluate_deferral_risk", return_value=fake_risk):
+            r = self.client.post(
+                f"/api/commitments/{unprotected['id']}/defer",
+                headers=self.hdr,
+                json={"reason": "traffic mein stuck tha"},
+            )
         self.assertEqual(r.status_code, 200)
         mirror = self.client.get("/api/excuses-mirror", headers=self.hdr).json()
         reasons = [x["reason"] for x in mirror["recent"]]
