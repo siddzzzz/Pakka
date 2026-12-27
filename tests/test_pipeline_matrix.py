@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+import os
 import unittest
 from unittest.mock import patch
 
@@ -17,7 +18,7 @@ def _make_memory_db():
     return engine, sessionmaker(bind=engine)()
 
 
-def _fake_cowork(title, quote, direction, counterparty, due_iso):
+def _fake_cowork(title, quote, direction, counterparty, due_iso, duration_minutes=60, **_kwargs):
     return {
         "cowork_draft_text": f"Draft: {title}",
         "gcal_url": "https://calendar.google.com/calendar/render?action=TEMPLATE",
@@ -38,9 +39,15 @@ def _gate(cls: str, hard: float, soft: float, filler: float):
 
 class TestPipelineEndToEndMocked(unittest.TestCase):
     def setUp(self) -> None:
+        self._prev_brain = os.environ.get("PAKKA_DISABLE_BRAIN")
+        os.environ["PAKKA_DISABLE_BRAIN"] = "1"
         self.engine, self.db = _make_memory_db()
 
     def tearDown(self) -> None:
+        if self._prev_brain is None:
+            os.environ.pop("PAKKA_DISABLE_BRAIN", None)
+        else:
+            os.environ["PAKKA_DISABLE_BRAIN"] = self._prev_brain
         self.db.close()
         self.engine.dispose()
 

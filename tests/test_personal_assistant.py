@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -22,7 +23,16 @@ from backend.services.stt_service import _extract_transcript
 class TestPersonalAssistantFixes(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        cls._prev_brain = os.environ.get("PAKKA_DISABLE_BRAIN")
+        os.environ["PAKKA_DISABLE_BRAIN"] = "1"
         init_db()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._prev_brain is None:
+            os.environ.pop("PAKKA_DISABLE_BRAIN", None)
+        else:
+            os.environ["PAKKA_DISABLE_BRAIN"] = cls._prev_brain
 
     def setUp(self) -> None:
         self.client = TestClient(app)
@@ -255,6 +265,164 @@ class TestPersonalAssistantFixes(unittest.TestCase):
                 json={"text": "arre yaar aaj lunch mein bahut mazaa aaya tha ghar pe"},
             )
             self.assertIsNotNone(get_pending_slot("pa_test_session_01"))
+
+    def test_real_conversation_flights_tickets_and_mark_done(self) -> None:
+        # 1. Hindi/Hinglish flight cost MUST hit Universal Agent (flights), never schedule QA!
+        for q in (
+            "दिल्ली से Bangalore के flight ticket का कितना cost है?",
+            "Delhi to Bangalore flight ticket cost",
+            "आज ये बताओ Noida में Rangers Doon State के कोई tickets available है?",
+        ):
+            with self.subTest(q=q):
+                cmd = detect_direct_command(q)
+                self.assertIsNotNone(cmd, f"Missed command: {q}")
+                self.assertEqual(cmd["intent"], "universal")
+
+        self.assertEqual(
+            detect_direct_command("दिल्ली से Bangalore के flight ticket का कितना cost है?")["category"],
+            "flights",
+        )
+        self.assertFalse(is_schedule_question("दिल्ली से Bangalore के flight ticket का कितना cost है?"))
+        self.assertTrue(is_schedule_question("मुझे अब क्या करना है? Next plan क्या काम है आज?"))
+
+        # 2. Completion detection ("I've done X" / Hindi "खत्म कर दिया") vs future promise
+        for done_phrase in (
+            "I finished calling Mamma",
+            "I've done my resume update",
+            "चलो मैंने आज go out ख़त्म कर दिया था और mother to returning भी ख़त्म कर दिया था तो उसको check कर लो।",
+            "तो आज मैंने अपना schedule में मम्मी को call कर दिया था 12:30 बजे, तो ये सब check कर दो कि मैंने कर दिया है।",
+        ):
+            with self.subTest(done_phrase=done_phrase):
+                cmd = detect_direct_command(done_phrase)
+                self.assertIsNotNone(cmd, f"Missed mark_done: {done_phrase}")
+                self.assertEqual(cmd["intent"], "mark_done")
+
+        self.assertIsNone(detect_direct_command("Kal main assignment complete karunga"))
+
+        # 3. End-to-end DB completion: seed 2 open commitments, say Hindi completion -> both marked completed!
+        from backend.db import Commitment, SessionLocal, current_session_id, now_ist_iso
+        tok = current_session_id.set("pa_test_session_01")
+        db = SessionLocal()
+        try:
+            db.add(
+                Commitment(
+                    id="cmt_done_test_1",
+                    session_id="pa_test_session_01",
+                    title="Call Mamma",
+                    direction="outbound",
+                    counterparty="Mamma",
+                    due_iso=now_ist_iso(),
+                    status="scheduled",
+                    sincerity_prob=0.95,
+                    created_at=now_ist_iso(),
+                )
+            )
+            db.add(
+                Commitment(
+                    id="cmt_done_test_2",
+                    session_id="pa_test_session_01",
+                    title="Pay landlord rent",
+                    direction="outbound",
+                    counterparty="Landlord",
+                    due_iso=now_ist_iso(),
+                    status="scheduled",
+                    sincerity_prob=0.92,
+                    created_at=now_ist_iso(),
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+            current_session_id.reset(tok)
+
+        with patch("backend.services.assistant_actions.synthesize_speech", return_value={"audio_base64": None, "format": "mp3"}):
+            res = self.client.post(
+                "/api/ingest-text",
+                headers=self.hdr,
+                json={"text": "मैंने आज मम्मी को call कर दिया था, check कर दो।"},
+            ).json()
+
+        self.assertEqual(res["assistant_reply"]["intent"], "mark_done")
+        done_ids = [c["id"] for c in res["assistant_reply"]["completed_commitments"]]
+        self.assertIn("cmt_done_test_1", done_ids)
+        self.assertNotIn("cmt_done_test_2", done_ids)
+        self.assertTrue(any(e["type"] == "COMMITMENT_COMPLETED" for e in res["events_emitted"]))
+
+    def test_universal_llm_passes_required_model_kwarg(self) -> None:
+        from types import SimpleNamespace
+        from backend.config import settings
+        from backend.services.assistant_actions import _synthesize_universal_answer
+
+        captured: dict = {}
+
+        class FakeChat:
+            def completions(self, **kwargs):
+                captured.update(kwargs)
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content='{"answer":"Tap Google Flights below.","tips":["Compare fares."]}'))]
+                )
+
+        fake_client = SimpleNamespace(chat=FakeChat())
+        with patch("backend.services.assistant_actions.get_sarvam_client", return_value=fake_client):
+            out = _synthesize_universal_answer("Delhi to Bangalore flight cost", "flights", [], "hi-IN", "")
+
+        self.assertEqual(captured.get("model"), settings.sarvam_llm_model)
+        self.assertEqual(out["answer"], "Tap Google Flights below.")
+
+    def test_time_range_duration_and_same_title_collapse(self) -> None:
+        from backend.services.pipeline import _collapse_same_title_range_items, _detect_collision, resolve_time_range
+
+        # 1. Hindi & English range parsing ("11 to 2" -> 11:00 to 14:00, 180 min)
+        s1, e1, d1 = resolve_time_range(
+            "अच्छा हाँ, कल याद रखना मुझे 11 बजे निकलना है अपनी shopping के लिए। 11 से 2 बजे तक मैं वहीं पे रहूँगी।",
+            "2026-12-27T19:00:00+05:30",
+            "2026-12-28T11:00:00+05:30",
+        )
+        self.assertEqual(s1, "2026-12-28T11:00:00+05:30")
+        self.assertEqual(e1, "2026-12-28T14:00:00+05:30")
+        self.assertEqual(d1, 180)
+
+        s2, e2, d2 = resolve_time_range("I will remain in shopping from 11 to 2", "2026-12-27T19:00:00+05:30", None)
+        self.assertEqual(s2, "2026-12-27T11:00:00+05:30")
+        self.assertEqual(e2, "2026-12-27T14:00:00+05:30")
+        self.assertEqual(d2, 180)
+
+        # 2. Collapse LLM-split duplicate Shopping cards (11:00 + 14:00) into ONE 3-hour block!
+        split = [
+            {"title": "Shopping", "due_iso": "2026-12-28T11:00:00+05:30", "quote": "11 baje shopping"},
+            {"title": "Shopping", "due_iso": "2026-12-28T14:00:00+05:30", "quote": "2 baje tak"},
+        ]
+        collapsed = _collapse_same_title_range_items(split, "11 से 2 बजे तक shopping")
+        self.assertEqual(len(collapsed), 1)
+        self.assertEqual(collapsed[0]["due_iso"], "2026-12-28T11:00:00+05:30")
+        self.assertEqual(collapsed[0]["end_iso"], "2026-12-28T14:00:00+05:30")
+        self.assertEqual(collapsed[0]["duration_minutes"], 180)
+
+        # 3. True interval overlap: 12:30 PM Dentist MUST collide with 11 AM–2 PM Shopping!
+        from backend.db import Commitment, SessionLocal, current_session_id, now_ist_iso
+        tok = current_session_id.set("pa_test_session_01")
+        db = SessionLocal()
+        try:
+            db.add(
+                Commitment(
+                    id="cmt_shop_3h",
+                    session_id="pa_test_session_01",
+                    title="Shopping",
+                    direction="outbound",
+                    due_iso="2026-12-28T11:00:00+05:30",
+                    end_iso="2026-12-28T14:00:00+05:30",
+                    duration_minutes=180,
+                    status="scheduled",
+                    sincerity_prob=0.95,
+                    created_at=now_ist_iso(),
+                )
+            )
+            db.commit()
+            self.assertEqual(_detect_collision(db, "2026-12-28T12:30:00+05:30", duration_minutes=60), "cmt_shop_3h")
+            self.assertIsNone(_detect_collision(db, "2026-12-28T14:30:00+05:30", duration_minutes=60))
+        finally:
+            db.close()
+            current_session_id.reset(tok)
 
 
 if __name__ == "__main__":
