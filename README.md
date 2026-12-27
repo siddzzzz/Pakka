@@ -27,7 +27,9 @@
   <img alt="Indian Languages" src="https://img.shields.io/badge/Indian_Languages-10_%2B_English-18181B" />
   <img alt="Prism Eval" src="https://img.shields.io/badge/Prism_Eval-95.2%25_(0%2F20_false_pos)-10B981" />
   <img alt="Audio Privacy" src="https://img.shields.io/badge/Audio_Saved-0_bytes_(RAM_only)-18181B" />
-  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-188_passing-10B981" />
+  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-190_passing-10B981" />
+  <img alt="Speak Gate Eval" src="https://img.shields.io/badge/Speak_Gate-96.4%25_(0%2F8_false_int)-10B981" />
+  <img alt="Tool Sandbox" src="https://img.shields.io/badge/AST_Sandbox-12%2F12_blocked-18181B" />
 </p>
 
 > **One promise:** Pakka removes starting friction without making you passive — it never auto-sends messages, never moves money, and never interrupts family conversations unless you address it.
@@ -55,15 +57,21 @@ Existing to-do apps force manual typing and politely let you hit **Snooze** fore
 
 ---
 
+<p align="center">
+  <img src="docs/flagship-showcase.png" alt="Mochi Blob dynamic hero stage alongside the self-designing AST-sandboxed Agent Tool Forge" width="100%" />
+</p>
+
 ## Inside the App
 
-| Today — Ambient Ledger & `No delay` Locks | Visual Overlap Calendar (MS Teams–Style IST Grid) |
+| **Mochi Hero Stage — Today Ledger & `No delay` Locks** | **3-Hour Range (`11 AM – 2 PM`) & Mid-Span Overlap** |
 | :---: | :---: |
-| ![Pakka Today tab showing zero-audio-saved ledger, No delay electricity bill, and Saved Notes](docs/today.png) | ![Pakka Calendar tab showing side-by-side 10 AM overlap and Auto-Resolve Overlap button](docs/calendar-overlap.png) |
-| **Activity & Privacy Filter (with 1-Tap `Keep` Rescue)** | **Insights — 11/11 Sarvam Stack & Private Session** |
-| ![Pakka Activity and Privacy Filter showing ignored chat, dropped polite filler, Saved note badge, and Keep button](docs/privacy-filter.png) | ![Pakka Insights tab showing all 11 live Sarvam products, credit guard, and private browser session](docs/insights.png) |
-| **Expanded Card — 1-Tap Actions & `Mayura` Translate** | **60-Second Circuit Breaker (`No delay` Protection)** |
-| ![Expanded commitment card showing Copy, WhatsApp, Google Calendar, .ics download, Mayura translation, and Defer controls](docs/card-expanded.png) | ![60-second Voice Agent Circuit Breaker modal refusing deferral of a protected electricity bill](docs/circuit-breaker.png) |
+| ![Pakka Mochi Blob Hero Stage with live status bubble, Pick Top 3 cap, and No delay bill](docs/mochi-hero-stage.png) | ![Pakka Calendar tomorrow view showing Morning Subah, Afternoon Dopahar, 3-hour Shopping block overlapping Dentist checkup at 12:30 PM](docs/calendar-3h-overlap.png) |
+| **Self-Designing Agent Tool Forge (`split_bill`, `pomodoro_split`)** | **Morning 3-Promise Cap (`Pick Top 3`)** |
+| ![Pakka Insights Agent Tool Forge showing sandboxed split_bill Python code and usage count](docs/tool-forge-insights.png) | ![Pakka Morning 3-Promise Cap triage modal to pick top 3 promises](docs/morning-triage.png) |
+| **Virtual IST Test Clock (`9:00 PM` Reminder + `Overdue`)** | **Mobile Mochi Experience (`390×844`)** |
+| ![Pakka simulated IST test clock firing T-0 reminder with Overdue badges and 3-hour Shopping label](docs/simulated-clock-night.png) | ![Pakka mobile 390x844 view with Mochi Blob dynamic hero stage](docs/mobile-mochi.png) |
+| **Activity & Privacy Filter (with 1-Tap `Keep` Rescue)** | **60-Second Circuit Breaker (`No delay` Protection)** |
+| ![Pakka Activity and Privacy Filter showing ignored chat, dropped polite filler, Saved note badge, and Keep button](docs/privacy-filter.png) | ![60-second Voice Agent Circuit Breaker modal refusing deferral of a protected electricity bill](docs/circuit-breaker.png) |
 
 <p align="center">
   <img src="docs/overlap-before-after.png" alt="Side-by-side comparison before and after tapping Auto-Resolve Overlap on the 10 AM IST clash" width="100%" />
@@ -116,6 +124,34 @@ All real live results saved in [`evals/results_latest.json`](evals/results_lates
 ### 3. Speed Race: Sarvam Prism vs. Token Factory
 
 On `"Haan yaar pakka, kabhi milte hain jaldi."` (`POST /api/benchmark/race`): **`sarvam-prism`** returned **`filler` (`92.9%`) in `123 ms`** vs. Token Factory LLM average **`1,224 ms`** (`qwen38-27b`: `2,141 ms`, `gemma4`: `363 ms`, `deepseekv4.1-flash-1214`: `1,169 ms` — all three hedged to `soft`). **Prism was `9.95×` faster and got the verdict right.**
+
+### 4. 28-Case Live CoT Shadow Brain, Speak-Gate & Tool-Forge Eval (`evals/brain_eval_latest.json`)
+
+Re-run offline summary anytime with `python evals/run_brain_eval.py --saved` (live script: [`evals/run_brain_eval.py`](evals/run_brain_eval.py)).
+
+| Metric | Live Result |
+| --- | :---: |
+| **Ambient Speak-Gate Accuracy** (`speak` vs `silent_shadow`) | **27 / 28 (`96.4%`)** |
+| **Passive Room False Interruptions** (family/friend/TV chatter) | **0 / 8 (`0.0%`)** |
+| **Tool Routing Hit Rate** (commitments, completions, lookups, Tool Forge) | **18 / 19 (`94.7%`)** |
+| **Multi-Hour Range Duration Accuracy** (`11–2` = `180m`, `4–6` = `120m`) | **2 / 2 (`100%`)** |
+| **Self-Designing Tool Forge** (forged + ran `split_bill` & `emi_calc` in 1 turn) | **2 / 2 (`100%`)** |
+| **AST Security Sandbox** (blocked `os`/`eval`/`open`/dunders vs pure math) | **12 / 12 attacks blocked · 4 / 4 safe allowed** |
+| **Polite Hindi/Hinglish Compliance** (`आप` / `aap` honorifics) | **8 / 9 (`88.9%`)** |
+| **End-to-End `Sarvam 105B` CoT Latency** | **`480 ms` median · `1,598 ms` p95** |
+
+*Honest note:* On the 1 miss (`c1`: *"yaar kal 11 se 2 baje tak shopping jaungi"*), Pakka chose `silent_shadow` because of the casual `"yaar"` cue — yet **still scheduled** the full `180 min` Shopping block quietly in the background without interrupting.
+
+### 5. Real `Bulbul v3` Audio Proof Clips ([`docs/audio/`](docs/audio/manifest.json))
+
+| Clip | Language | Size | What It Demonstrates |
+| --- | :---: | :---: | :--- |
+| [`01-hindi-stressed-empathy.mp3`](docs/audio/01-hindi-stressed-empathy.mp3) | `hi-IN` | `88 KB` | Calm, polite Devanagari empathy for interview stress |
+| [`02-hinglish-3h-range.mp3`](docs/audio/02-hinglish-3h-range.mp3) | `hi-IN` | `118 KB` | Polite Hinglish confirmation of 3-hour Shopping & Dentist clash |
+| [`03-tamil-mirror-bill.mp3`](docs/audio/03-tamil-mirror-bill.mp3) | `ta-IN` | `89 KB` | Native Tamil mirrored bill reminder |
+| [`04-telugu-mirror-bill.mp3`](docs/audio/04-telugu-mirror-bill.mp3) | `te-IN` | `74 KB` | Native Telugu mirrored bill reminder |
+| [`05-no-delay-circuit-breaker.mp3`](docs/audio/05-no-delay-circuit-breaker.mp3) | `hi-IN` | `91 KB` | Respectful `No delay` pushback on electricity bill |
+| [`06-excuses-mirror-debrief.mp3`](docs/audio/06-excuses-mirror-debrief.mp3) | `en-IN` | `111 KB` | 9 PM Excuses Mirror summary |
 
 ---
 
@@ -199,6 +235,7 @@ flowchart LR
   PRISM -.->|Speed Race| TF[Token Factory<br/>Qwen · Gemma · DeepSeek]
 ```
 
+- **Modular FastAPI layout:** Domain routers live cleanly under [`backend/routers/`](backend/routers/) (`tools.py`, `contacts.py`, `game_changers.py`) mounted from `backend/main.py`.
 - **Plain code enforces all rules:** Dates, Indian time-of-day slots (`subah` `09:00`, `dopahar` `14:00`, `shaam` `18:00`, `raat`/`dinner` `21:00`, explicit clock always wins), multi-hour ranges & true interval overlap detection, `No delay` protection, subject-match merge guards, translation number checks, AST tool sandboxing, and TTS sanitization run strictly in Python.
 - **Privacy & safety by default:** 0 bytes of audio written to disk; per-browser `localStorage` session isolation (`X-Pakka-Session`); per-IP rate limiting (`20/min`) and daily cap (`200/day`); no auto-send or auto-pay.
 
@@ -237,8 +274,9 @@ npm run dev -- --port 5199
 # Open http://localhost:5199 (Swagger API docs: http://localhost:8765/docs)
 
 # Verification commands
-python -m unittest discover -s tests -v         # 188 offline unit & API tests
-python evals/run_eval.py --saved                 # Re-score 42-case eval + 5-lang audio (0 credits)
+python -m unittest discover -s tests -v         # 190 offline unit & API tests
+python evals/run_eval.py --saved                 # Re-score 42-case Prism eval + 5-lang audio (0 credits)
+python evals/run_brain_eval.py --saved           # Re-score 28-case CoT/Speak-Gate/Sandbox eval (0 credits)
 python scripts/audit_score.py                    # Local Sarvam-powered rubric self-audit
 python cowork/pakka_agent.py "Pay BESCOM bill Rs 2450 by tomorrow 6 PM IST"
 ```
