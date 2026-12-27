@@ -109,7 +109,11 @@ class UtteranceLog(Base):
     detected_lang = Column(String, default="hi-IN")
     transcript_text = Column(Text, nullable=False)
     audio_purged = Column(Boolean, default=True, nullable=False)
-    classification = Column(String, nullable=False)  # 'hard' | 'soft' | 'filler' | 'none'
+    classification = Column(String, nullable=False)  # 'hard' | 'soft' | 'filler' | 'chatter' | 'question' | 'note' | 'none'
+    tone = Column(String, nullable=True)           # 'neutral' | 'stressed' | 'urgent' | 'casual' | ...
+    social_scene = Column(String, nullable=True)   # 'talking_to_pakka' | 'phone_call' | 'family_chat' | ...
+    speak_decision = Column(String, nullable=True) # 'speak' | 'whisper_ui_only' | 'silent_shadow'
+    thought = Column(Text, nullable=True)          # Concise CoT reasoning summary
     prism_scores_json = Column(Text, nullable=False)  # {"hard": 0.91, "soft": 0.07, "filler": 0.02}
 
 
@@ -123,6 +127,8 @@ class Commitment(Base):
     direction = Column(String, nullable=False)  # 'outbound' | 'inbound'
     counterparty = Column(String, nullable=True)
     due_iso = Column(String, nullable=True)
+    end_iso = Column(String, nullable=True)
+    duration_minutes = Column(Integer, default=60, nullable=False)
     status = Column(String, nullable=False)  # 'scheduled' | 'soft_maybe' | 'filler_dropped' | 'completed' | 'circuit_broken'
     sincerity_prob = Column(Float, nullable=False, default=0.0)
     deferral_count = Column(Integer, default=0, nullable=False)
@@ -208,7 +214,25 @@ class Contact(Base):
     created_at = Column(String, nullable=False)
 
 
-_SCOPED_MODELS = (UtteranceLog, Commitment, DailySummary, Note, IfThenRule, Contact)
+class CustomTool(Base):
+    """Self-authored tools forged by Pakka Brain inside an AST-validated Python sandbox or URL template."""
+    __tablename__ = "custom_tools"
+
+    id = Column(String, primary_key=True)
+    session_id = Column(String, nullable=False, default="default", index=True)
+    name = Column(String, nullable=False, index=True)
+    description = Column(Text, nullable=False)
+    tool_kind = Column(String, nullable=False, default="python_sandbox")  # 'python_sandbox' | 'url_template'
+    parameters_schema_json = Column(Text, default="{}")
+    code = Column(Text, default="")
+    url_template = Column(Text, default="")
+    usage_count = Column(Integer, default=0, nullable=False)
+    last_error = Column(Text, nullable=True)
+    created_at = Column(String, nullable=False)
+    updated_at = Column(String, nullable=False)
+
+
+_SCOPED_MODELS = (UtteranceLog, Commitment, DailySummary, Note, IfThenRule, Contact, CustomTool)
 
 
 @event.listens_for(OrmSession, "before_flush")
@@ -252,6 +276,7 @@ def reset_session_data(db: OrmSession, session_id: str | None = None) -> dict:
     s_del = db.query(DailySummary).filter(DailySummary.session_id == sid).delete(synchronize_session=False)
     r_del = db.query(IfThenRule).filter(IfThenRule.session_id == sid).delete(synchronize_session=False)
     ct_del = db.query(Contact).filter(Contact.session_id == sid).delete(synchronize_session=False)
+    tl_del = db.query(CustomTool).filter(CustomTool.session_id == sid).delete(synchronize_session=False)
     db.commit()
     return {
         "session_id": sid,
@@ -262,6 +287,7 @@ def reset_session_data(db: OrmSession, session_id: str | None = None) -> dict:
             "summaries": int(s_del or 0),
             "rules": int(r_del or 0),
             "contacts": int(ct_del or 0),
+            "custom_tools": int(tl_del or 0),
         },
     }
 
@@ -271,7 +297,7 @@ def _ensure_session_id_columns() -> None:
     inspector = inspect(engine)
     existing_tables = set(inspector.get_table_names())
     with engine.begin() as conn:
-        for table_name in ("utterance_logs", "commitments", "daily_summaries", "notes", "if_then_rules", "contacts"):
+        for table_name in ("utterance_logs", "commitments", "daily_summaries", "notes", "if_then_rules", "contacts", "custom_tools"):
             if table_name not in existing_tables:
                 continue
             cols = {col["name"] for col in inspector.get_columns(table_name)}
@@ -282,6 +308,15 @@ def _ensure_session_id_columns() -> None:
             conn.execute(
                 text(f"CREATE INDEX IF NOT EXISTS ix_{table_name}_session_id ON {table_name} (session_id)")
             )
+            if table_name == "utterance_logs":
+                for col_name, col_def in (
+                    ("tone", "VARCHAR"),
+                    ("social_scene", "VARCHAR"),
+                    ("speak_decision", "VARCHAR"),
+                    ("thought", "TEXT"),
+                ):
+                    if col_name not in cols:
+                        conn.execute(text(f"ALTER TABLE utterance_logs ADD COLUMN {col_name} {col_def}"))
             if table_name == "commitments":
                 extra_cols = (
                     ("deferral_history_json", "TEXT DEFAULT '[]'"),
@@ -289,6 +324,8 @@ def _ensure_session_id_columns() -> None:
                     ("proof_verified", "BOOLEAN NOT NULL DEFAULT 0"),
                     ("accountability_friend", "VARCHAR"),
                     ("completed_at", "VARCHAR"),
+                    ("end_iso", "VARCHAR"),
+                    ("duration_minutes", "INTEGER NOT NULL DEFAULT 60"),
                 )
                 for col_name, col_def in extra_cols:
                     if col_name not in cols:

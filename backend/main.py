@@ -18,6 +18,7 @@ from backend.config import SUPPORTED_LANGUAGES, settings
 from backend.db import (
     Commitment,
     Contact,
+    CustomTool,
     DailySummary,
     IfThenRule,
     Note,
@@ -528,6 +529,52 @@ def delete_contact(contact_id: str, db: Session = Depends(get_db)):
     db.delete(row)
     db.commit()
     return {"deleted": True, "id": contact_id}
+
+
+from backend.services.tool_forge import (
+    delete_custom_tool,
+    execute_custom_tool,
+    serialize_custom_tool,
+    upsert_custom_tool,
+)
+
+
+@app.get("/api/tools")
+def list_custom_tools(db: Session = Depends(get_db)):
+    rows = db.query(CustomTool).order_by(CustomTool.usage_count.desc(), CustomTool.created_at.desc()).all()
+    return {"tools": [serialize_custom_tool(t) for t in rows]}
+
+
+@app.post("/api/tools")
+def create_custom_tool(payload: Dict[str, Any], db: Session = Depends(get_db)):
+    row, err = upsert_custom_tool(
+        db=db,
+        name=str(payload.get("name") or ""),
+        description=str(payload.get("description") or ""),
+        tool_kind=str(payload.get("tool_kind") or "python_sandbox"),
+        parameters=payload.get("parameters") if isinstance(payload.get("parameters"), dict) else {},
+        code=str(payload.get("code") or ""),
+        url_template=str(payload.get("url_template") or ""),
+    )
+    if err or row is None:
+        raise HTTPException(status_code=400, detail=err or "Invalid tool definition")
+    return serialize_custom_tool(row)
+
+
+@app.post("/api/tools/{tool_id}/run")
+def run_custom_tool_endpoint(tool_id: str, payload: Dict[str, Any], db: Session = Depends(get_db)):
+    args = payload.get("args") if isinstance(payload.get("args"), dict) else payload
+    res = execute_custom_tool(db, tool_id, args)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Tool execution failed")
+    return res
+
+
+@app.delete("/api/tools/{tool_id}")
+def delete_custom_tool_endpoint(tool_id: str, db: Session = Depends(get_db)):
+    if not delete_custom_tool(db, tool_id):
+        raise HTTPException(status_code=404, detail="Tool not found")
+    return {"deleted": True, "id": tool_id}
 
 
 @app.get("/api/ledger")

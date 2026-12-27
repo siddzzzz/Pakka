@@ -13,6 +13,8 @@ from backend.db import Commitment, Contact, Note, get_current_session_id, now_is
 _LOCK = threading.Lock()
 _DIALOGUE: dict[str, List[Dict[str, Any]]] = {}
 _PENDING_SLOTS: dict[str, Dict[str, Any]] = {}
+_AMBIENT_SCENES: dict[str, List[Dict[str, Any]]] = {}
+_LAST_SPOKEN_AT: dict[str, float] = {}
 
 _SLOT_TTL_SECONDS = 180.0
 _MAX_TURNS = 8
@@ -57,6 +59,39 @@ def record_turn(
         })
         if len(hist) > _MAX_TURNS:
             _DIALOGUE[sid] = hist[-_MAX_TURNS:]
+        if role == "assistant":
+            _LAST_SPOKEN_AT[sid] = now_ts
+
+
+def record_ambient_scene(scene: str, decision: str, tone: str, session_id: str | None = None) -> None:
+    sid = _sid(session_id)
+    with _LOCK:
+        arr = _AMBIENT_SCENES.setdefault(sid, [])
+        arr.append({"scene": scene, "decision": decision, "tone": tone, "ts": time.time()})
+        if len(arr) > 6:
+            _AMBIENT_SCENES[sid] = arr[-6:]
+
+
+def get_room_awareness_summary(session_id: str | None = None) -> str:
+    sid = _sid(session_id)
+    now_ts = time.time()
+    with _LOCK:
+        last_spoken = _LAST_SPOKEN_AT.get(sid)
+        scenes = list(_AMBIENT_SCENES.get(sid, []))
+    recent = [s for s in scenes if (now_ts - s["ts"]) <= 300]
+    parts: List[str] = []
+    if last_spoken is not None:
+        gap = int(now_ts - last_spoken)
+        if gap <= 300:
+            parts.append(f"Pakka last spoke {gap}s ago")
+        else:
+            parts.append("Pakka has been silent for >5 min")
+    else:
+        parts.append("Pakka has not spoken yet this session")
+    if recent:
+        trail = " -> ".join(f"{r['scene']}({r['decision']})" for r in recent[-4:])
+        parts.append(f"Recent room flow: {trail}")
+    return " | ".join(parts)
 
 
 def get_recent_dialogue(max_turns: int = 6, max_age_sec: float = 600.0, session_id: str | None = None) -> List[Dict[str, Any]]:
@@ -121,6 +156,8 @@ def clear_session_memory(session_id: str | None = None) -> None:
     with _LOCK:
         _DIALOGUE.pop(sid, None)
         _PENDING_SLOTS.pop(sid, None)
+        _AMBIENT_SCENES.pop(sid, None)
+        _LAST_SPOKEN_AT.pop(sid, None)
 
 
 def _extract_city_candidate(text: str) -> Optional[str]:
@@ -233,6 +270,7 @@ def build_day_context(db: Session, session_id: str | None = None) -> str:
     dialogue = format_recent_dialogue(max_turns=6, session_id=sid)
 
     parts = [f"Now (IST): {now.strftime('%a %d %b %Y, %I:%M %p')}"]
+    parts.append(f"Ambient awareness: {get_room_awareness_summary(sid)}")
     parts.append(f"Today's open tasks ({len(today_open)}): " + ("; ".join(today_open[:8]) if today_open else "None"))
     if tmrw_open:
         parts.append(f"Tomorrow ({len(tmrw_open)}): " + "; ".join(tmrw_open[:5]))
