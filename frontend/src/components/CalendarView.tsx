@@ -489,7 +489,7 @@ export function CalendarView({
                 const isSoft = c.status === 'soft_maybe'
 
                 const topPx = ((ev.startMin - START_HOUR * 60) / 60) * HOUR_HEIGHT
-                const heightPx = Math.max(48, ((ev.endMin - ev.startMin) / 60) * HOUR_HEIGHT - 4)
+                const heightPx = Math.max(56, ((ev.endMin - ev.startMin) / 60) * HOUR_HEIGHT - 4)
                 const widthPct = 100 / ev.totalCols
                 const leftPct = ev.col * widthPct
 

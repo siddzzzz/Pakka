@@ -265,7 +265,8 @@ def reason_and_plan(
         "- Decide `speak_decision`:\n"
         "  * 'speak' -> clearly talking TO Pakka, asking a question, replying to `ACTIVE_FOLLOWUP_QUESTION`, or explicitly requesting an action/calculation.\n"
         "  * 'whisper_ui_only' -> subtle helpful nudge (e.g. clash spotted, useful note saved, or unsure if addressed) — show silently in UI WITHOUT interrupting with voice!\n"
-        "  * 'silent_shadow' -> phone call, family/friend chat, TV/media playback, or thinking aloud — ZERO interruption, stay completely silent while quietly saving any real promise/note in the background!\n"
+        "  * 'silent_shadow' -> phone call, family/friend chat, TV/media playback, rhetorical comments (e.g. 'तू मुझे trust नहीं करता?', 'नहीं नहीं वैसा कुछ नहीं था', 'वाह क्या मौसम है'), or thinking aloud — ZERO interruption, stay completely silent (`reply:''`, `speak_confidence <= 0.25`) while quietly saving any real promise/note in the background!\n"
+        "- HUMAN PRONOUN CUE: When someone says 'तू' / 'तुम' / 'bro' / 'मम्मी', disagrees casually ('नहीं नहीं'), or remarks on weather/food without asking Pakka directly, they are almost certainly talking to another HUMAN — choose `silent_shadow`!\n"
         "- Provide `speak_confidence` (0.0 to 1.0): how sure you are the speaker wants an audible reply right now.\n"
         "- On `manual_text`, ALWAYS set `social_scene:'talking_to_pakka'`, `speak_decision:'speak'`, `speak_confidence:1.0`, `addressed:true`, `should_speak:true`.\n"
         "- If `ACTIVE_FOLLOWUP_QUESTION` is active and this short utterance answers it (e.g. a city like 'Delhi', a phone number, or a time like '7 PM'), set `social_scene:'followup_reply'`, `speak_decision:'speak'`, and complete that request seamlessly!\n"
@@ -338,8 +339,11 @@ def reason_and_plan(
             speak_conf = 1.0
             should_speak = True
         else:
-            # Human-like restraint: only speak aloud on mic when confident we're being addressed!
-            if speak_decision == "speak" and speak_conf < 0.65:
+            # Human-like restraint: only speak aloud on mic when very confident we're being addressed!
+            if not tcs and social_scene in ("family_chat", "phone_call", "thinking_aloud", "media_playback"):
+                speak_decision = "silent_shadow"
+                speak_conf = min(speak_conf, 0.25)
+            elif speak_decision == "speak" and speak_conf < 0.75:
                 speak_decision = "whisper_ui_only"
             should_speak = speak_decision == "speak"
             addressed = speak_decision in ("speak", "whisper_ui_only")

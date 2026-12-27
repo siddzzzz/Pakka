@@ -196,7 +196,7 @@ export function TopControlBar({
                 title="Test clock — jump time to preview reminders & 9 PM debrief"
               >
                 <Clock className="h-3.5 w-3.5" />
-                <span className={devClock?.simulated ? 'inline tabular-nums' : 'hidden sm:inline'}>
+                <span className={devClock?.simulated ? 'inline whitespace-nowrap tabular-nums' : 'hidden sm:inline whitespace-nowrap'}>
                   {devClock?.simulated ? `${fmtShortIst(effectiveNow)}*` : 'Clock'}
                 </span>
               </button>

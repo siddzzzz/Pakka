@@ -7,7 +7,7 @@ from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
 
-from backend.db import Commitment, IfThenRule, Note, UtteranceLog, get_current_session_id, now_ist, now_ist_iso, reset_session_data
+from backend.db import Commitment, CustomTool, IfThenRule, Note, UtteranceLog, get_current_session_id, now_ist, now_ist_iso, reset_session_data
 from backend.services.cowork_service import build_calendar_and_wa_links
 from backend.services.pipeline import serialize_commitment, serialize_utterance
 
@@ -56,7 +56,17 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
     today = base.strftime("%Y-%m-%d")
     tmrw = (base + timedelta(days=1)).strftime("%Y-%m-%d")
 
-    def _utt(text: str, stt: str, lang: str, cls: str, scores: Dict[str, float]) -> UtteranceLog:
+    def _utt(
+        text: str,
+        stt: str,
+        lang: str,
+        cls: str,
+        scores: Dict[str, float],
+        tone: str = "neutral",
+        social_scene: str = "talking_to_pakka",
+        speak_decision: str = "speak",
+        thought: str = "",
+    ) -> UtteranceLog:
         u = UtteranceLog(
             id=f"utt_{uuid.uuid4().hex[:10]}",
             session_id=sid,
@@ -67,6 +77,10 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
             transcript_text=text,
             audio_purged=True,
             classification=cls,
+            tone=tone,
+            social_scene=social_scene,
+            speak_decision=speak_decision,
+            thought=thought,
             prism_scores_json=json.dumps(scores),
         )
         db.add(u)
@@ -78,6 +92,10 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
         "hi-IN",
         "chatter",
         {"hard": 0.03, "soft": 0.12, "filler": 0.85},
+        tone="casual",
+        social_scene="family_chat",
+        speak_decision="silent_shadow",
+        thought="Casual banter with friends — stay silent and keep the calendar clean.",
     )
     u_filler = _utt(
         "Haan yaar pakka, kabhi jaldi milte hain, chill scene hai.",
@@ -85,6 +103,10 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
         "hi-IN",
         "filler",
         {"hard": 0.01, "soft": 0.06, "filler": 0.93},
+        tone="playful",
+        social_scene="family_chat",
+        speak_decision="silent_shadow",
+        thought="Classic Indian polite filler with no concrete time — dropped by Prism gate.",
     )
     u_bill = _utt(
         "Aaj match mast tha yaar, waise suno kal subah 10 baje tak electricity bill Rs 2,450 bharna hai, baaki dinner mein kya order karein?",
@@ -92,6 +114,10 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
         "hi-IN",
         "hard",
         {"hard": 0.94, "soft": 0.04, "filler": 0.02},
+        tone="urgent",
+        social_scene="family_chat",
+        speak_decision="whisper_ui_only",
+        thought="Hard bill obligation buried mid-chat — lock as No-delay without interrupting room chatter.",
     )
     u_deck = _utt(
         "Aaj shaam 6 baje tak Rohan ko investor pitch deck bhej dunga.",
@@ -99,6 +125,10 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
         "hi-IN",
         "hard",
         {"hard": 0.96, "soft": 0.03, "filler": 0.01},
+        tone="firm",
+        social_scene="quiet_solo",
+        speak_decision="whisper_ui_only",
+        thought="Concrete outbound commitment with exact 6 PM IST deadline.",
     )
     u_inbound = _utt(
         "Priya said she will send the revised hostel rent receipt by tomorrow 10 AM IST.",
@@ -106,6 +136,10 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
         "ta-IN",
         "hard",
         {"hard": 0.95, "soft": 0.03, "filler": 0.02},
+        tone="neutral",
+        social_scene="quiet_solo",
+        speak_decision="whisper_ui_only",
+        thought="Inbound promise from Priya colliding with 10 AM electricity bill — keep both visible.",
     )
     u_soft = _utt(
         "Shayad weekend pe resume update karne ka try karunga.",
@@ -113,6 +147,10 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
         "hi-IN",
         "soft",
         {"hard": 0.54, "soft": 0.39, "filler": 0.07},
+        tone="procrastinating",
+        social_scene="thinking_aloud",
+        speak_decision="silent_shadow",
+        thought="Tentative 'maybe' — park quietly in Maybe tab instead of cluttering the calendar.",
     )
     u_note = _utt(
         "Wi-Fi password for the Indiranagar studio is pakka2026.",
@@ -120,6 +158,10 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
         "en-IN",
         "note",
         {"hard": 0.0, "soft": 0.0, "filler": 0.0},
+        tone="neutral",
+        social_scene="family_chat",
+        speak_decision="silent_shadow",
+        thought="Useful non-schedule fact overheard — quietly saved to Notes.",
     )
 
     bill_id = f"cmt_{uuid.uuid4().hex[:10]}"
@@ -358,6 +400,111 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
     )
     db.add(r1)
     db.add(r2)
+
+    # Seed a real 3-hour range event tomorrow (11:00 AM - 2:00 PM) + mid-span clash at 12:30 PM
+    shop_id = f"cmt_{uuid.uuid4().hex[:10]}"
+    dent_id = f"cmt_{uuid.uuid4().hex[:10]}"
+    shop_links = build_calendar_and_wa_links(
+        "Shopping (Indiranagar)", "Self", "outbound", f"{tmrw}T11:00:00+05:30", "11 AM to 2 PM shopping block", duration_minutes=180
+    )
+    dent_links = build_calendar_and_wa_links(
+        "Dentist checkup", "Dr. Nair", "outbound", f"{tmrw}T12:30:00+05:30", "Mid-span clash with 11-2 Shopping", duration_minutes=45
+    )
+    db.add(
+        Commitment(
+            id=shop_id,
+            session_id=sid,
+            utterance_id=None,
+            title="Shopping (Indiranagar)",
+            direction="outbound",
+            counterparty="Self",
+            due_iso=f"{tmrw}T11:00:00+05:30",
+            end_iso=f"{tmrw}T14:00:00+05:30",
+            duration_minutes=180,
+            status="scheduled",
+            sincerity_prob=0.93,
+            deferral_count=0,
+            deferral_risk_prob=0.05,
+            collision_with_id=dent_id,
+            cowork_draft_text="3-hour shopping block (11:00 AM – 2:00 PM IST). Check list before leaving.",
+            gcal_url=shop_links["gcal_url"],
+            whatsapp_url=shop_links["whatsapp_url"],
+            ics_payload=shop_links["ics_payload"],
+            reminder_sent=False,
+            created_at=now_iso,
+        )
+    )
+    db.add(
+        Commitment(
+            id=dent_id,
+            session_id=sid,
+            utterance_id=None,
+            title="Dentist checkup",
+            direction="outbound",
+            counterparty="Dr. Nair",
+            due_iso=f"{tmrw}T12:30:00+05:30",
+            end_iso=f"{tmrw}T13:15:00+05:30",
+            duration_minutes=45,
+            status="scheduled",
+            sincerity_prob=0.97,
+            deferral_count=0,
+            deferral_risk_prob=0.02,
+            collision_with_id=shop_id,
+            cowork_draft_text="No-delay clinic appointment at 12:30 PM IST (overlaps 11 AM–2 PM shopping).",
+            gcal_url=dent_links["gcal_url"],
+            whatsapp_url=dent_links["whatsapp_url"],
+            ics_payload=dent_links["ics_payload"],
+            reminder_sent=False,
+            created_at=now_iso,
+        )
+    )
+
+    # Seed 2 self-designed AST-sandboxed Tool Forge helpers so Insights showcases live forged tools immediately
+    db.add(
+        CustomTool(
+            id=f"ct_{uuid.uuid4().hex[:10]}",
+            session_id=sid,
+            name="split_bill",
+            description="Split a group bill with optional tip & GST evenly per person",
+            tool_kind="python_sandbox",
+            parameters_schema_json=json.dumps({"total": "number", "tip_pct": "number", "people": "int"}),
+            code=(
+                "def run(args):\n"
+                "    total = float(args.get('total', 0))\n"
+                "    tip = float(args.get('tip_pct', 0))\n"
+                "    people = max(1, int(args.get('people', 1)))\n"
+                "    grand = round(total * (1 + tip / 100.0), 2)\n"
+                "    return {'grand_total': grand, 'per_person': round(grand / people, 2)}\n"
+            ),
+            url_template="",
+            usage_count=3,
+            last_error=None,
+            created_at=now_iso,
+            updated_at=now_iso,
+        )
+    )
+    db.add(
+        CustomTool(
+            id=f"ct_{uuid.uuid4().hex[:10]}",
+            session_id=sid,
+            name="pomodoro_split",
+            description="Break any focus task into timed Pomodoro sprints + breaks",
+            tool_kind="python_sandbox",
+            parameters_schema_json=json.dumps({"minutes": "int"}),
+            code=(
+                "def run(args):\n"
+                "    mins = max(10, int(args.get('minutes', 50)))\n"
+                "    sprints = max(1, mins // 25)\n"
+                "    return {'focus_blocks': sprints, 'block_min': 25, 'break_min': 5, 'first_step': 'Open doc & write 2 lines'}\n"
+            ),
+            url_template="",
+            usage_count=2,
+            last_error=None,
+            created_at=now_iso,
+            updated_at=now_iso,
+        )
+    )
+
     db.commit()
 
     utterances = [u_chat, u_filler, u_bill, u_deck, u_inbound, u_soft, u_note]
