@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from backend.config import get_sarvam_client, settings
-from backend.db import Contact, Note, now_ist_iso
+from backend.db import Commitment, Contact, Note, now_ist_iso
 from backend.services.action_agent_service import (
     _clean_search_query,
     _parse_json_safely,
@@ -198,6 +198,16 @@ _PREP_DOC_GUARD_VERBS = (
 )
 _PREP_DOC_GUARD_TOPICS = ("interview", "इंटरव्यू", "bill", "passport", "visa", "tax", "itr", "exam", "rent")
 
+_MARK_DONE_RE = re.compile(
+    r"(?:\b(?:i(?:'ve|\s+have)?\s+(?:done|finished|completed)|already\s+(?:done|finished|completed)|mark\s+.{1,50}\s+(?:as\s+)?(?:done|complete|completed)|check\s+off|completed\s+the|finished\s+the)\b)|"
+    r"(?:\b(?:maine|mein\s+ne)\b.{0,80}\b(?:kar\s+(?:liya|diya|liye|diye|chuka|chuki)|khatam|finish|complete|ho\s+gaya|ho\s+gayi|check\s+kar)\b)|"
+    r"(?:\b(?:khatam\s+kar\s+diya|kar\s+diya\s+tha|kar\s+liya\s+tha|check\s+kar\s+(?:do|lo)|complete\s+ho\s+gaya|done\s+with)\b)|"
+    r"(?:(?:मैंने|मैने).{0,90}(?:कर\s*दिया|कर\s*लिया|खत्म|ख़त्म|पूरा|check\s*कर))|"
+    r"(?:(?:खत्म|ख़त्म|पूरा)\s*(?:कर\s*दिया|हो\s*गया|हो\s*गई))|"
+    r"(?:(?:check|टिक|मार्क)\s*कर\s*(?:दो|लो|दे)\s*(?:कि\s*)?(?:मैंने|हो\s*गया|कर\s*दिया))",
+    re.IGNORECASE,
+)
+
 _UNIVERSAL_DOMAIN_RULES: List[tuple[str, re.Pattern[str]]] = [
     ("trains", re.compile(r"\b(?:trains?|irctc|railways?|pnr|confirmtkt|vande\s+bharat|rajdhani|shatabdi)\b|ट्रेन|रेलवे", re.IGNORECASE)),
     ("flights", re.compile(r"\b(?:flights?|airlines?|airfare|indigo|air\s+india|vistara|akasa)\b|फ्लाइट", re.IGNORECASE)),
@@ -205,15 +215,15 @@ _UNIVERSAL_DOMAIN_RULES: List[tuple[str, re.Pattern[str]]] = [
     ("weather", re.compile(r"\b(?:weather|temperature|rain\s+forecast|forecast|mausam|humidity|aqi)\b|मौसम|बारिश", re.IGNORECASE)),
     ("directions", re.compile(r"\b(?:directions?\s+to|route\s+to|distance\s+(?:from|to|between)|how\s+far|navigate\s+to|map\s+of)\b|रास्ता|कहाँ\s+है|दूरी", re.IGNORECASE)),
     ("sports", re.compile(r"\b(?:score|scores|match|ipl|cricket|football|standings|points\s+table)\b|स्कोर|मैच|क्रिकेट", re.IGNORECASE)),
+    ("movie_timings", re.compile(r"\b(?:movies?|films?|showtimes?|show\s+timings?|movie\s+timings?|where\s+to\s+watch|theat(?:re|er)s?|cinemas?|bookmyshow|pvr|inox|cinepolis|imax|multiplex|screenings?|tickets?\s+available|shows?\s+(?:available|timings?|near|today|list|at))\b|मूवी|फिल्म|शो\s*टाइम|सिनेमा|कहाँ\s+देख|कहां\s+देख|कौन\s*स[ाेी]\s+show\b|show\s+(?:है|हैं)\s*available", re.IGNORECASE)),
     ("shopping", re.compile(r"\b(?:prices?|rates?|cost\s+of|amazon|flipkart|best\s+(?:laptop|phone|mobile|earbuds|headphones|watch|shoes|tv|tablet)|gold\s+rate|silver\s+rate|petrol\s+price|under\s+\d+)\b|कीमत|भाव|सस्ता", re.IGNORECASE)),
-    ("movie_timings", re.compile(r"\b(?:movies?|films?|showtimes?|show\s+timings?|movie\s+timings?|where\s+to\s+watch|theat(?:re|er)s?|cinemas?|bookmyshow|pvr|inox|cinepolis|imax|multiplex|screenings?|shows?\s+(?:available|timings?|near|today|list|at))\b|मूवी|फिल्म|शो\s*टाइम|सिनेमा|कहाँ\s+देख|कहां\s+देख|कौन\s*स[ाेी]\s+show\b|show\s+(?:है|हैं)\s*available", re.IGNORECASE)),
     ("media", re.compile(r"\b(?:youtube|trailer|song|songs|music|lyrics|video|podcast)\b|गाना|वीडियो|ट्रेलर", re.IGNORECASE)),
 ]
 
 _UNIVERSAL_TRIGGER_RE = re.compile(
     r"(?:^(?:hey\s+pakka[,:\s]+|ok\s+pakka[,:\s]+|pakka[,:\s]+|please\s+|can\s+you\s+|could\s+you\s+|plz\s+)?(?:find|check|show|get|tell\s+me|give\s+me|suggest|recommend|compare|convert|calculate|define|explain|what(?:'s|\s+is|\s+are)|who(?:'s|\s+is)|where(?:'s|\s+is|\s+can\s+i|\s+to\s+watch)|when(?:'s|\s+is)|which\s+(?:show|movie|film|train|flight)|how\s+(?:to|do|much|many|long|is)|latest|best)\b)|"
-    r"\b(?:where\s+to\s+watch|batao|bata\s+do|bataiye|dhundo|dhundh\s+do|khojo|pata\s+karo|check\s+karo|dikhao|show\s+timings?|movie\s+timings?|ke\s+timings?|ka\s+rate|ki\s+keemat|kya\s+hai|kahan\s+hai|kaun\s*s[aei]|show\s+(?:available|है|हैं)|kaise\s+kare|kab\s+hai)\b|"
-    r"(?:बताओ|बता\s*दो|ढूंढो|ढूँढो|खोजो|पता\s*करो|दिखाओ|क्या\s*है|कहाँ\s*है|कहां\s+देख|कहाँ\s+देख|कौन\s*स[ाेी]|कैसे\s*करें|कब\s*है)",
+    r"\b(?:where\s+to\s+watch|cost|fare|fares|ticket|tickets|available|kitna|kitni|kitne|batao|bata\s+do|bataiye|dhundo|dhundh\s+do|khojo|pata\s+karo|check\s+karo|dikhao|show\s+timings?|movie\s+timings?|ke\s+timings?|ka\s+rate|ki\s+keemat|kya\s+hai|kahan\s+hai|kaun\s*s[aei]|show\s+(?:available|है|हैं)|kaise\s+kare|kab\s+hai)\b|"
+    r"(?:कितना|कितनी|कितने|कीमत|किराया|बताओ|बता\s*दो|ढूंढो|ढूँढो|खोजो|पता\s*करो|दिखाओ|क्या\s*है|कहाँ\s*है|कहां\s+देख|कहाँ\s+देख|कौन\s*स[ाेी]|कैसे\s*करें|कब\s*है)",
     re.IGNORECASE,
 )
 
@@ -329,20 +339,19 @@ def _synthesize_universal_answer(
     if client is not None:
         t0 = time.perf_counter()
         style = (
-            "Reply in warm, concise Hinglish (Roman Hindi + English, 2 short spoken sentences max)."
+            "Reply in polite, respectful Hinglish using 'aap' (e.g. 'kijiye', 'dekh sakte hain' — NEVER 'karo'/'tum'/'yaar'; 1-2 short sentences under 125 chars)."
             if language_code == "hi-IN"
-            else "Reply in warm, concise natural English (2 short spoken sentences max)."
+            else "Reply in warm, polite, respectful English (1-2 very short spoken sentences, under 125 characters)."
         )
         system_prompt = (
-            "You are Pakka, an honest, crisp Indian personal universal assistant. "
-            "Answer the user's request grounded ONLY in the live web snippets provided below and general timeless knowledge. "
-            "CRITICAL: NEVER invent or guess exact live movie showtimes, ticket prices, train numbers, seat availability, "
-            "live sports scores, or current weather temperatures unless explicitly stated in the snippets. "
-            "If live real-time details aren't in the snippets, say briefly what you found (or that real-time timings/prices vary by city & cinema) "
-            "and direct the user to tap the 1-tap app links right below! "
+            "You are Pakka, a crisp Indian personal universal assistant. "
+            "Answer grounded ONLY in the live web snippets below and general knowledge. "
+            "CRITICAL: NEVER invent exact live movie showtimes, ticket prices, flight fares, train numbers, "
+            "scores, or weather numbers unless explicitly in the snippets. "
+            "If live prices/timings aren't in the snippets, point to the 1-tap app links right below! "
             f"{style} "
             "Return STRICT JSON: "
-            '{"answer": "2 short spoken sentences", "tips": ["short helpful point 1", "point 2", "point 3"]}'
+            '{"answer": "under 125 chars", "tips": ["short point 1", "point 2", "point 3"]}'
         )
         user_msg = (
             f"Category: {category}\nUser request: {query}\n\n"
@@ -351,12 +360,13 @@ def _synthesize_universal_answer(
         )
         try:
             resp = client.chat.completions(
+                model=settings.sarvam_llm_model,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_msg},
                 ],
-                temperature=0.25,
-                max_tokens=320,
+                temperature=0.2,
+                max_tokens=180,
             )
             raw = resp.choices[0].message.content or ""
             parsed = _parse_json_safely(raw)
@@ -387,15 +397,15 @@ def _synthesize_universal_answer(
     if hits:
         first_title = hits[0]["label"][:75]
         answer = (
-            f"Live check ke hisaab se '{first_title}' mila hai — exact real-time details ke liye neeche {what} tap karo!"
+            f"Live check ke anusaar '{first_title}' mila hai — exact details ke liye kripya neeche {what} tap kijiye."
             if language_code == "hi-IN"
-            else f"Here's what came up: '{first_title}'. Tap the {what} right below for real-time details!"
+            else f"Here's what came up: '{first_title}'. Please tap the {what} right below for real-time details."
         )
     else:
         answer = (
-            f"Exact live data abhi fetch nahi hua, par maine {what} ready kar diye hain — neeche tap karo!"
+            f"Exact live data abhi fetch nahi hua, par maine {what} ready kar diye hain — kripya neeche tap kijiye."
             if language_code == "hi-IN"
-            else f"I couldn't fetch live timings directly, so I put the {what} right below — tap to view live!"
+            else f"I couldn't fetch live timings directly, so I put the {what} right below — please tap to view live."
         )
     if language_code not in ("en-IN", "hi-IN"):
         answer = translate_text(answer, target_language_code=language_code)["translated_text"]
@@ -405,7 +415,8 @@ def _synthesize_universal_answer(
 _SCHEDULE_Q_RE = re.compile(
     r"(?:what(?:'s|\s+is|\s+do\s+i\s+have)\s+(?:upcoming|next|on\s+my\s+calendar|scheduled|today|tomorrow|this\s+(?:morning|afternoon|evening|tonight)|tonight))|"
     r"(?:when\s+am\s+i\s+free|free\s+(?:slots?|time)\s+(?:today|tomorrow|kal|aaj))|"
-    r"(?:(?:next|agla|agli)\s+(?:mera|meri|kya|kaun\s*sa|kaam|event|schedule|task|मेरा|मेरी|कौन\s*सा|क्या|काम))|"
+    r"(?:(?:next|agla|agli)\s+(?:mera|meri|kya|kaun\s*sa|kaam|plan|event|schedule|task|मेरा|मेरी|कौन\s*सा|क्या|काम))|"
+    r"(?:(?:ab|अब|aage|आगे)\s+(?:kya|क्या)\s+(?:karna|करना|hai|है))|"
     r"(?:(?:mera|meri|aaj|kal|calendar|मेरा|मेरी|आज|कल)\s+(?:mein|me|में)?\s*(?:kya|next|agla|agli|क्या|कौन\s*सा)\s*(?:kaam|hai|scheduled|event|काम|है)?)|"
     r"(?:(?:subah|dopahar|shaam|raat|morning|afternoon|evening|tonight|night|सुबह|दोपहर|शाम|रात)\s*(?:ko|mein|me|को|में)?\s*(?:kya|koi|क्या|कोई)\s*(?:kaam|hai|scheduled|plan|karna|काम|है|प्लान)?)",
     re.IGNORECASE,
@@ -416,7 +427,100 @@ def is_schedule_question(text: str) -> bool:
     clean = (text or "").strip()
     if not clean:
         return False
+    # Never hijack live ticket/flight/train/movie price lookups as calendar Q&A
+    if re.search(r"\b(?:flight|flights|train|trains|movie|movies|show|ticket|tickets|cost|fare|price|weather|mausam|hotel|restaurant)\b|फ्लाइट|ट्रेन|मूवी|मौसम|किराया", clean, re.IGNORECASE):
+        return False
     return bool(_SCHEDULE_Q_RE.search(clean))
+
+
+def _trim_for_speech(text: str, max_chars: int = 140) -> str:
+    """Keep Bulbul TTS concise so audio comes back ~2x faster (~1s instead of 2.5s)."""
+    s = re.sub(r"\s+", " ", (text or "").strip())
+    if len(s) <= max_chars:
+        return s
+    cut = s[:max_chars]
+    for sep in (". ", "! ", "? ", " — ", ", "):
+        idx = cut.rfind(sep)
+        if idx >= 45:
+            return cut[: idx + 1].strip()
+    return cut.rsplit(" ", 1)[0].strip()
+
+
+def _match_open_commitments_to_complete(raw_text: str, open_rows: List[Commitment]) -> List[Commitment]:
+    """
+    Match spoken completion statements ("I finished calling Mamma", "maine go out aur mother return khatam kar diya")
+    against ALL open commitments using Sarvam 105B (fuzzy STT resilient!) + fast token fallback.
+    """
+    if not open_rows:
+        return []
+    client = get_sarvam_client()
+    if client is not None:
+        t0 = time.perf_counter()
+        listing = "\n".join(
+            f"- id={c.id} | title={c.title} | time={c.due_iso or 'anytime'} | with={c.counterparty or '-'}"
+            for c in open_rows[:25]
+        )
+        prompt = (
+            "The user says they COMPLETED one or more tasks. STT may contain Hindi/English typos "
+            "(e.g. 'go out' for 'GoSome', 'mother' for 'Mamma', '12:30 call').\n"
+            f"User said: {raw_text}\n\n"
+            f"Open tasks:\n{listing}\n\n"
+            'Return STRICT JSON ONLY: {"completed_ids": ["cmt_..."]}. '
+            "Only include tasks clearly mentioned as finished. Return [] if none match."
+        )
+        try:
+            resp = client.chat.completions(
+                model=settings.sarvam_llm_model,
+                messages=[
+                    {"role": "system", "content": "Match completed tasks accurately. Return STRICT JSON only."},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.0,
+                max_tokens=120,
+            )
+            parsed = _parse_json_safely(resp.choices[0].message.content or "")
+            ids = {str(x).strip() for x in (parsed.get("completed_ids") or [])}
+            log_telemetry("sarvam_105b", settings.sarvam_llm_model, "mark_done_match", int((time.perf_counter() - t0) * 1000), "ok", f"{len(ids)} matched")
+            matched = [c for c in open_rows if c.id in ids]
+            if matched:
+                return matched
+        except UPSTREAM_ERRORS as exc:
+            log_telemetry("sarvam_105b", settings.sarvam_llm_model, "mark_done_match", int((time.perf_counter() - t0) * 1000), "degraded", str(exc)[:100])
+
+    # Fast offline / fuzzy token fallback (handles English, Hinglish & Hindi family aliases!)
+    low = (raw_text or "").lower()
+    raw_words = set(re.findall(r"[a-zA-Z0-9\u0900-\u0D7F]+", low))
+    # Expand Hindi/family aliases (e.g. "मम्मी" <-> "mamma")
+    expanded = set(raw_words)
+    for grp in _ALIAS_GROUPS:
+        norm_grp = {_normalize_token(g) for g in grp}
+        if expanded & norm_grp:
+            expanded.update(norm_grp)
+    # Remove ultra-common noise words
+    noise = {
+        "the", "and", "for", "with", "today", "aaj", "maine", "done", "finished", "completed",
+        "mark", "check", "kar", "diya", "liya", "tha", "thi", "khatam", "ho", "gaya", "gayi",
+        "hai", "ko", "ki", "ka", "ke", "mein", "me", "sab", "ye", "वो", "मैंने", "आज", "को",
+        "कर", "दिया", "लिया", "था", "खत्म", "ख़त्म", "चेक", "सब", "है", "हैं", "भी", "तो",
+    }
+    expanded -= noise
+
+    matched: List[Commitment] = []
+    for c in open_rows:
+        t_words = {
+            w for w in re.findall(r"[a-zA-Z0-9\u0900-\u0D7F]+", (c.title or "").lower())
+            if len(w) >= 3 and w not in noise
+        }
+        if not t_words:
+            continue
+        overlap = expanded & t_words
+        if len(overlap) >= 2 or (len(overlap) == 1 and any(len(w) >= 4 for w in overlap)):
+            matched.append(c)
+        elif c.due_iso:
+            hhmm = c.due_iso[11:16]
+            if hhmm in low and len(overlap) >= 1:
+                matched.append(c)
+    return matched
 
 
 def detect_direct_command(text: str) -> Optional[Dict[str, Any]]:
@@ -432,6 +536,11 @@ def detect_direct_command(text: str) -> Optional[Dict[str, Any]]:
     if not clean:
         return None
     low = clean.lower()
+
+    # 0. Direct Completion command ("I finished X", "Maine X khatam kar diya", "check kar do ki maine kar diya hai")
+    if not any(fp in low for fp in ("karunga", "karungi", "kar lunga", "kar lungi", "करूँगा", "करूंगा", "करूँगी", "करूंगी", "kal ", "tomorrow", "कल ")):
+        if _MARK_DONE_RE.search(clean):
+            return {"intent": "mark_done", "raw": clean}
 
     # 1. Explicit Note command
     for pat in _NOTE_PATTERNS:
@@ -479,6 +588,9 @@ def detect_direct_command(text: str) -> Optional[Dict[str, Any]]:
         if (
             u_cat == "movie_timings"
             and re.search(r"\b(?:where\s+to\s+watch|showtimes?|timings?|available|tickets?|shows?)\b|कहाँ\s+देख|कहां\s+देख|कौन\s*स[ाेी]\s+show", clean, re.IGNORECASE)
+        ) or (
+            u_cat in ("flights", "trains", "shopping")
+            and re.search(r"\b(?:cost|fare|fares|ticket|tickets|price|rate|available|kitna|kitni|from\s+\w+|to\s+\w+)\b|कितना|कितनी|कीमत|किराया|से\s+", clean, re.IGNORECASE)
         ) or _UNIVERSAL_TRIGGER_RE.search(clean) or re.search(
             r"\b(?:timings?|showtimes?|available|weather|forecast|mausam|score|price|rate|near\s+\w+|nearby|directions?|route|distance|under\s+\d+|next\s+(?:train|flight|bus|metro)|(?:trains?|flights?)\s+from\s+\w+)\b|मौसम|स्कोर|कीमत|भाव",
             clean,
@@ -516,9 +628,41 @@ def execute_personal_action(
     answer = ""
     missing_contact: Optional[Dict[str, str]] = None
     saved_note: Optional[Dict[str, Any]] = None
+    completed_commitments: List[Dict[str, Any]] = []
     research_pack = None
 
-    if intent == "call":
+    if intent == "mark_done":
+        open_rows = (
+            db.query(Commitment)
+            .filter(Commitment.status.in_(["scheduled", "soft_maybe", "circuit_broken"]))
+            .order_by(Commitment.due_iso.asc())
+            .all()
+        )
+        matched = _match_open_commitments_to_complete(raw_text, open_rows)
+        if matched:
+            ts = now_ist_iso()
+            for c in matched:
+                c.status = "completed"
+                c.completed_at = ts
+                c.collision_with_id = None
+                completed_commitments.append({"id": c.id, "title": c.title, "due_iso": c.due_iso})
+            db.commit()
+            names = ", ".join(c.title[:32] for c in matched[:3])
+            extra = f" (+{len(matched) - 3} more)" if len(matched) > 3 else ""
+            answer = (
+                f"Ji, check kar diya hai: {names}{extra}."
+                if language_code == "hi-IN"
+                else f"Done! I've checked off: {names}{extra}."
+            )
+        else:
+            sample = ", ".join(c.title[:28] for c in open_rows[:3])
+            answer = (
+                f"Kripya bataiye kaunsa task complete mark karoon? Open list: {sample or 'abhi koi open task nahi hai'}."
+                if language_code == "hi-IN"
+                else f"Could you let me know which task to mark done? Open right now: {sample or 'none'}."
+            )
+
+    elif intent == "call":
         raw_target = str(cmd.get("target") or "").strip()
         inline_phone = _extract_phone_from_text(raw_text)
         contact = find_contact(db, raw_target)
@@ -538,16 +682,16 @@ def execute_personal_action(
                     }
                 )
             answer = (
-                f"{display_name} ko call ready hai ({phone}) — neeche Call tap karo!"
+                f"Ji, {display_name} ko call ready hai ({phone}) — kripya neeche Call tap kijiye."
                 if language_code == "hi-IN"
-                else f"Ready to call {display_name} ({phone}) — tap Call right below!"
+                else f"Ready to call {display_name} ({phone}) — please tap Call below."
             )
         else:
             missing_contact = {"name": display_name, "relation": "family" if display_name in ("Mamma", "Papa") else "friend"}
             answer = (
-                f"Mere paas {display_name} ka number saved nahi hai. Number bol do ya neeche save kar do — aage se seedha Call khol dunga!"
+                f"Mere paas {display_name} ka number saved nahi hai. Kripya number bata dijiye ya neeche save kar dijiye — aage se seedha Call khol dunga."
                 if language_code == "hi-IN"
-                else f"I don't have {display_name}'s number saved yet. Just tell me the number or add it below and I'll dial them right away!"
+                else f"I don't have {display_name}'s number saved yet. Please share it or add it below so I can dial them right away."
             )
             set_pending_slot(
                 slot_type="phone",
@@ -591,9 +735,9 @@ def execute_personal_action(
             "created_at": note.created_at,
         }
         answer = (
-            f"Note save kar diya: \"{content[:80]}\""
+            f"Ji, note save kar diya hai: \"{content[:80]}\""
             if language_code == "hi-IN"
-            else f"Saved note: \"{content[:80]}\""
+            else f"Saved your note: \"{content[:80]}\""
         )
 
     elif intent == "search":
@@ -602,9 +746,9 @@ def execute_personal_action(
         for h in hits:
             actions.append({"type": "link", "label": h["label"][:44], "url": h["url"], "meta": h["snippet"][:80]})
         answer = (
-            f"'{q}' ke liye {len(hits)} live results mil gaye — neeche dekho!"
+            f"'{q}' ke liye {len(hits)} live results mil gaye hain — kripya neeche dekh lijiye."
             if hits
-            else f"No live results found for '{q}' right now — tap Google search below."
+            else f"No live results found for '{q}' right now — please tap Google search below."
         )
         if not hits:
             actions.append(
@@ -636,7 +780,9 @@ def execute_personal_action(
             if category == "movie_timings"
             else _clean_search_query(raw_q, is_interview=False)
         )
-        hits = _search_web_snippets(search_q, max_results=4)
+        # Fast path: skip slow RSS fetch on transactional lookup categories where official deep links are instant
+        skip_rss = category in ("flights", "trains", "directions", "weather")
+        hits = [] if skip_rss else _search_web_snippets(search_q, max_results=3, allow_ddg=False, rss_timeout=1.8)
         day_ctx = build_day_context(db)
         synth = _synthesize_universal_answer(
             raw_q,
@@ -650,9 +796,9 @@ def execute_personal_action(
         # Smooth multi-turn follow-up: ask for the city once if missing so replying "Bangalore" updates links instantly!
         if category in ("movie_timings", "weather", "nearby_places") and not _has_city_mention(raw_q):
             follow_q = (
-                "Kaunsa city? City ka naam bata do, main exact local links nikaal dunga!"
+                "Kripya apne city ka naam bata dijiye, main exact local links nikaal dunga."
                 if language_code == "hi-IN"
-                else "Which city are you in? Just say the city name and I'll narrow it down!"
+                else "Which city are you in? Please share the city name and I'll narrow it down."
             )
             if follow_q.lower() not in answer.lower() and "city" not in answer.lower():
                 answer = f"{answer} {follow_q}"
@@ -692,7 +838,7 @@ def execute_personal_action(
     record_turn("user", raw_text, intent=str(intent or ""))
     record_turn("assistant", answer, intent=str(intent or ""))
 
-    tts = synthesize_speech(answer, language_code=language_code)
+    tts = synthesize_speech(_trim_for_speech(answer, max_chars=135), language_code=language_code)
     return {
         "question": raw_text,
         "answer": answer,
@@ -700,6 +846,7 @@ def execute_personal_action(
         "actions": actions,
         "missing_contact": missing_contact,
         "saved_note": saved_note,
+        "completed_commitments": completed_commitments,
         "today_free_slots": [],
         "tomorrow_free_slots": [],
         "audio_base64": tts.get("audio_base64"),

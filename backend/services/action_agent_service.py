@@ -43,14 +43,17 @@ def _unwrap_ddg_url(href: str) -> str:
 
 import xml.etree.ElementTree as ET
 
+_SEARCH_CACHE: Dict[str, tuple[float, List[Dict[str, str]]]] = {}
+_SEARCH_CACHE_TTL_SEC = 300.0
 
-def _search_google_news_rss(query: str, max_results: int = 4) -> List[Dict[str, str]]:
-    """Fetch live India-localized web/news results from Google News RSS (zero API key, fast)."""
+
+def _search_google_news_rss(query: str, max_results: int = 4, timeout: float = 1.8) -> List[Dict[str, str]]:
+    """Fetch live India-localized web/news results from Google News RSS (zero API key, fast timeout)."""
     resp = httpx.get(
         "https://news.google.com/rss/search",
         params={"q": query, "hl": "en-IN", "gl": "IN", "ceid": "IN:en"},
         headers={"User-Agent": "PakkaResearchAgent/1.0"},
-        timeout=5.0,
+        timeout=timeout,
         follow_redirects=True,
     )
     if resp.status_code != 200 or not resp.text:
@@ -93,27 +96,43 @@ def _clean_search_query(raw_title: str, is_interview: bool) -> str:
     return " ".join(words[:4]).strip() or (raw_title or "")[:60]
 
 
-def _search_web_snippets(query: str, max_results: int = 4) -> List[Dict[str, str]]:
+def _search_web_snippets(
+    query: str,
+    max_results: int = 4,
+    allow_ddg: bool = True,
+    rss_timeout: float = 1.8,
+) -> List[Dict[str, str]]:
     """
-    Live internet search with fast Indian-reachable sources:
-      1) Google News RSS (en-IN) — reliable, zero key, works on Indian ISPs & Render
-      2) DuckDuckGo HTML secondary search (short 3.5s timeout)
+    Live internet search with 300s cache and tight timeouts so voice UX stays snappy:
+      1) Cached hit -> 0 ms
+      2) Google News RSS (en-IN, 1.8s timeout) — reliable on Indian ISPs & Render
+      3) Optional DuckDuckGo HTML fallback (1.5s timeout; skipped on fast universal paths)
     Gracefully returns [] if offline.
     """
     clean_q = (query or "").strip()[:140]
     if not clean_q:
         return []
+    cache_key = f"{clean_q.lower()}::{max_results}"
+    cached = _SEARCH_CACHE.get(cache_key)
+    if cached and (time.time() - cached[0]) < _SEARCH_CACHE_TTL_SEC:
+        log_telemetry("cowork", "web-search/cache", "live_research", 0, "ok", f"{len(cached[1])} cached")
+        return cached[1]
+
     t0 = time.perf_counter()
     results: List[Dict[str, str]] = []
 
     try:
-        results = _search_google_news_rss(clean_q, max_results=max_results)
+        results = _search_google_news_rss(clean_q, max_results=max_results, timeout=rss_timeout)
         if results:
+            _SEARCH_CACHE[cache_key] = (time.time(), results)
             latency = int((time.perf_counter() - t0) * 1000)
             log_telemetry("cowork", "web-search/gnews-rss", "live_research", latency, "ok", f"{len(results)} results")
             return results
     except (httpx.HTTPError, ET.ParseError, OSError, ValueError) as exc:
         log_telemetry("cowork", "web-search/gnews-rss", "live_research", int((time.perf_counter() - t0) * 1000), "degraded", str(exc)[:120])
+
+    if not allow_ddg:
+        return []
 
     try:
         resp = httpx.get(
@@ -125,7 +144,7 @@ def _search_web_snippets(query: str, max_results: int = 4) -> List[Dict[str, str
                     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
                 )
             },
-            timeout=3.5,
+            timeout=1.5,
             follow_redirects=True,
         )
         if resp.status_code == 200 and resp.text:
@@ -143,6 +162,8 @@ def _search_web_snippets(query: str, max_results: int = 4) -> List[Dict[str, str
                     results.append({"label": title[:55], "url": url, "snippet": snippet[:280]})
                 if len(results) >= max_results:
                     break
+        if results:
+            _SEARCH_CACHE[cache_key] = (time.time(), results)
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("cowork", "web-search/ddg", "live_research", latency, "ok" if results else "degraded", f"{len(results)} results")
         return results

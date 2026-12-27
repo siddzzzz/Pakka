@@ -36,9 +36,11 @@ def build_calendar_and_wa_links(
     direction: str,
     due_iso: str | None,
     draft_text: str,
+    duration_minutes: int = 60,
 ) -> Dict[str, str]:
     start = _parse_due_dt(due_iso)
-    end = start + timedelta(minutes=30)
+    dur = max(15, min(720, int(duration_minutes or 60)))
+    end = start + timedelta(minutes=dur)
 
     utc_fmt = "%Y%m%dT%H%M%SZ"
     s_utc = start.astimezone(ZoneInfo("UTC")).strftime(utc_fmt)
@@ -264,6 +266,7 @@ def generate_first_mile_pack(
     counterparty: str | None,
     due_iso: str | None,
     use_managed_agent: bool = False,
+    duration_minutes: int = 60,
 ) -> Dict[str, Any]:
     """
     Generate the First-Mile Action Pack via Sarvam Cowork (Managed Agents SDK).
@@ -330,7 +333,9 @@ def generate_first_mile_pack(
             )
             log_telemetry("cowork", "template-backup", "first_mile_pack", int((time.perf_counter() - t1) * 1000), "error", str(exc))
 
-    links = build_calendar_and_wa_links(title, counterparty, direction, due_iso, draft_text)
+    links = build_calendar_and_wa_links(
+        title, counterparty, direction, due_iso, draft_text, duration_minutes=duration_minutes
+    )
     return {
         "cowork_draft_text": draft_text,
         "engine": engine,

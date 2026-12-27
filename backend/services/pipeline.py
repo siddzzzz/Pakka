@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from datetime import datetime, timedelta
 import re
@@ -18,6 +19,7 @@ from backend.services.assistant_actions import (
     upsert_contact,
 )
 from backend.services.assistant_service import answer_schedule_question
+from backend.services.brain_agent import execute_brain_plan, reason_and_plan
 from backend.services.conversation_memory import (
     build_day_context,
     clear_pending_slot,
@@ -199,6 +201,186 @@ def resolve_indian_time_slot(text: str, now_iso: str, existing_due_iso: str | No
 
 _EXPLICIT_CLOCK_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|baje|बजे)\b", re.IGNORECASE)
 
+_RANGE_RE = re.compile(
+    r"(?:from\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|till|until|\-|–|—|se|से)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|baje|बजे)?(?:\s*(?:tak|तक))?",
+    re.IGNORECASE,
+)
+
+_DURATION_HOURS_RE = re.compile(
+    r"\b(?:for\s+)?(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|ghante|ghanta|घंटे|घंटा)\b",
+    re.IGNORECASE,
+)
+_DURATION_MINS_RE = re.compile(
+    r"\b(?:for\s+)?(\d{2,3})\s*(?:minutes?|mins?|मिनट)\b",
+    re.IGNORECASE,
+)
+
+
+def _to_24h(hr: int, ampm: str | None, is_pm_ctx: bool) -> int:
+    ap = (ampm or "").lower()
+    if ap == "pm" and hr < 12:
+        return hr + 12
+    if ap == "am" and hr == 12:
+        return 0
+    if not ap or ap in ("baje", "बजे"):
+        if is_pm_ctx and 1 <= hr < 12:
+            return hr + 12
+    return hr
+
+
+def resolve_time_range(
+    text: str,
+    now_iso: str,
+    due_iso: str | None,
+    llm_end_iso: str | None = None,
+    llm_duration_minutes: Any = None,
+) -> tuple[str | None, str | None, int]:
+    """
+    Resolve (start_iso, end_iso, duration_minutes) for spans like:
+      - '11 से 2 बजे तक shopping' -> (11:00, 14:00, 180)
+      - 'shopping from 11 to 2'   -> (11:00, 14:00, 180)
+      - 'meeting for 2 hours'     -> (start, start+120m, 120)
+    Defaults cleanly to 60 min when no span is mentioned.
+    """
+    start_iso = due_iso
+    end_iso: str | None = None
+    dur_min = 60
+
+    try:
+        base_dt = datetime.fromisoformat(start_iso) if start_iso else datetime.fromisoformat(now_iso)
+    except (ValueError, TypeError):
+        return start_iso, None, 60
+
+    low = (text or "").lower()
+    is_pm_ctx = any(k in low for k in ("raat", "night", "shaam", "evening", "dinner", "डिनर", "रात", "शाम", "dopahar", "afternoon"))
+
+    # 1. Deterministic explicit range match (highest accuracy for Indian '11 से 2 बजे तक' / 'from 11 to 2')
+    m = _RANGE_RE.search(text or "")
+    if m:
+        sh, sm, sap = int(m.group(1)), int(m.group(2) or 0), m.group(3)
+        eh, em, eap = int(m.group(4)), int(m.group(5) or 0), m.group(6)
+        if 0 <= sh <= 23 and 0 <= eh <= 23 and 0 <= sm <= 59 and 0 <= em <= 59:
+            sh24 = _to_24h(sh, sap, is_pm_ctx and not sap)
+            eh24 = _to_24h(eh, eap, is_pm_ctx and not eap)
+            # Smart rollover: '11 to 2' -> 11:00 to 14:00 (3h), '9 to 1' -> 09:00 to 13:00 (4h)
+            if (eh24 * 60 + em) <= (sh24 * 60 + sm) and eh24 < 12 and (not eap or eap.lower() in ("baje", "बजे")):
+                eh24 += 12
+            if (eh24 * 60 + em) > (sh24 * 60 + sm):
+                date_part = base_dt.strftime("%Y-%m-%d")
+                if not start_iso:
+                    if any(k in low for k in ("parso", "परसों", "day after tomorrow")):
+                        date_part = (base_dt + timedelta(days=2)).strftime("%Y-%m-%d")
+                    elif any(k in low for k in ("kal", "कल", "tomorrow")):
+                        date_part = (base_dt + timedelta(days=1)).strftime("%Y-%m-%d")
+                s_dt = datetime.fromisoformat(f"{date_part}T{sh24:02d}:{sm:02d}:00+05:30")
+                e_dt = datetime.fromisoformat(f"{date_part}T{eh24:02d}:{em:02d}:00+05:30")
+                span = int((e_dt - s_dt).total_seconds() // 60)
+                if 15 <= span <= 720:
+                    return s_dt.isoformat(timespec="seconds"), e_dt.isoformat(timespec="seconds"), span
+
+    # 2. Trust LLM end_iso / duration_minutes if sensible
+    if start_iso and llm_end_iso:
+        try:
+            s_dt = datetime.fromisoformat(start_iso)
+            e_dt = datetime.fromisoformat(str(llm_end_iso))
+            if e_dt.tzinfo is None:
+                e_dt = e_dt.replace(tzinfo=s_dt.tzinfo)
+            span = int((e_dt - s_dt).total_seconds() // 60)
+            if 15 <= span <= 720:
+                return start_iso, e_dt.isoformat(timespec="seconds"), span
+        except (ValueError, TypeError):
+            pass
+
+    if llm_duration_minutes is not None:
+        try:
+            cand = int(round(float(llm_duration_minutes)))
+            if 15 <= cand <= 720:
+                dur_min = cand
+        except (ValueError, TypeError):
+            pass
+
+    # 3. Deterministic explicit duration ('for 3 hours', '2 ghante', '90 minutes')
+    if dur_min == 60:
+        mh = _DURATION_HOURS_RE.search(text or "")
+        mm = _DURATION_MINS_RE.search(text or "")
+        if mh:
+            cand = int(round(float(mh.group(1)) * 60))
+            if 15 <= cand <= 720:
+                dur_min = cand
+        elif mm:
+            cand = int(mm.group(1))
+            if 15 <= cand <= 720:
+                dur_min = cand
+
+    if start_iso:
+        try:
+            s_dt = datetime.fromisoformat(start_iso)
+            if "T00:00:00" not in start_iso:
+                end_iso = (s_dt + timedelta(minutes=dur_min)).isoformat(timespec="seconds")
+        except (ValueError, TypeError):
+            end_iso = None
+
+    return start_iso, end_iso, dur_min
+
+
+def _collapse_same_title_range_items(items: List[Dict[str, Any]], raw_text: str) -> List[Dict[str, Any]]:
+    """
+    If the LLM split a single range sentence ('11 से 2 बजे तक shopping') into TWO items
+    with the same title on the same day (11:00 and 14:00), collapse them into ONE 3h block!
+    """
+    if len(items) < 2:
+        return items
+    merged: List[Dict[str, Any]] = []
+    used: set[int] = set()
+    for i, a in enumerate(items):
+        if i in used:
+            continue
+        ta = (a.get("title") or "").strip().lower()
+        da = a.get("due_iso")
+        if da:
+            try:
+                adt = datetime.fromisoformat(da)
+            except (ValueError, TypeError):
+                adt = None
+        else:
+            adt = None
+
+        span_start = adt
+        span_end = None
+        for j in range(i + 1, len(items)):
+            if j in used:
+                continue
+            b = items[j]
+            tb = (b.get("title") or "").strip().lower()
+            db_iso = b.get("due_iso")
+            if not ta or not tb or (ta != tb and not _titles_share_subject(ta, tb)):
+                continue
+            if not adt or not db_iso:
+                continue
+            try:
+                bdt = datetime.fromisoformat(db_iso)
+            except (ValueError, TypeError):
+                continue
+            if adt.strftime("%Y-%m-%d") != bdt.strftime("%Y-%m-%d"):
+                continue
+            gap_min = int(abs((bdt - adt).total_seconds()) // 60)
+            if 30 <= gap_min <= 720 and (_RANGE_RE.search(raw_text) or ta == tb):
+                lo, hi = (adt, bdt) if adt <= bdt else (bdt, adt)
+                span_start = lo if (span_start is None or lo < span_start) else span_start
+                span_end = hi if (span_end is None or hi > span_end) else span_end
+                used.add(j)
+
+        if span_start is not None and span_end is not None and span_end > span_start:
+            comb = dict(a)
+            comb["due_iso"] = span_start.isoformat(timespec="seconds")
+            comb["end_iso"] = span_end.isoformat(timespec="seconds")
+            comb["duration_minutes"] = int((span_end - span_start).total_seconds() // 60)
+            comb["quote"] = raw_text
+            merged.append(comb)
+        else:
+            merged.append(a)
+    return merged
+
 
 def is_prep_request(text: str) -> bool:
     low = (text or "").lower()
@@ -235,6 +417,10 @@ def serialize_utterance(u: UtteranceLog) -> Dict[str, Any]:
         "transcript_text": u.transcript_text,
         "audio_purged": bool(u.audio_purged),
         "classification": u.classification,
+        "tone": getattr(u, "tone", None),
+        "social_scene": getattr(u, "social_scene", None),
+        "speak_decision": getattr(u, "speak_decision", None),
+        "thought": getattr(u, "thought", None),
         "prism_scores": scores,
     }
 
@@ -252,6 +438,8 @@ def serialize_commitment(c: Commitment) -> Dict[str, Any]:
         "direction": c.direction,
         "counterparty": c.counterparty,
         "due_iso": c.due_iso,
+        "end_iso": getattr(c, "end_iso", None),
+        "duration_minutes": int(getattr(c, "duration_minutes", 60) or 60),
         "status": c.status,
         "sincerity_prob": round(float(c.sincerity_prob or 0.0), 4),
         "deferral_count": int(c.deferral_count or 0),
@@ -335,22 +523,32 @@ def _find_duplicate_commitment(
     return None
 
 
-def _detect_collision(db: Session, due_iso: str | None, exclude_id: str | None = None) -> str | None:
-    if not due_iso:
+def _detect_collision(
+    db: Session,
+    due_iso: str | None,
+    exclude_id: str | None = None,
+    duration_minutes: int = 60,
+) -> str | None:
+    if not due_iso or "T00:00:00" in due_iso:
         return None
     try:
-        target = datetime.fromisoformat(due_iso)
+        s_a = datetime.fromisoformat(due_iso)
     except PARSE_ERRORS:
         return None
+    dur_a = max(15, min(720, int(duration_minutes or 60)))
+    e_a = s_a + timedelta(minutes=dur_a)
     active = db.query(Commitment).filter(Commitment.status.in_(["scheduled", "circuit_broken", "soft_maybe"])).all()
     for other in active:
         if exclude_id and other.id == exclude_id:
             continue
-        if not other.due_iso:
+        if not other.due_iso or "T00:00:00" in other.due_iso:
             continue
         try:
-            odt = datetime.fromisoformat(other.due_iso)
-            if abs((target - odt).total_seconds()) <= 45 * 60:
+            s_b = datetime.fromisoformat(other.due_iso)
+            dur_b = max(15, min(720, int(getattr(other, "duration_minutes", 60) or 60)))
+            e_b = s_b + timedelta(minutes=dur_b)
+            # True interval overlap (so a 12:30 PM task collides with 11:00 AM–2:00 PM Shopping!)
+            if s_a < e_b and s_b < e_a:
                 return other.id
         except PARSE_ERRORS:
             continue
@@ -391,7 +589,50 @@ def process_utterance(
     now_iso = now_ist_iso()
     events_emitted: List[Dict[str, Any]] = []
 
-    # 0. Smooth multi-turn follow-up resolution!
+    # PRIMARY: Unified Sarvam 105B Chain-of-Thought + Tool-Calling Shadow Brain
+    # Understands true meaning (zero catch-phrases), emotional tone, active vs passive talk,
+    # full day context, and replies in the exact language & script the user spoke!
+    # Cleanly falls through to the deterministic/offline path when SARVAM_API_KEY is unset or unavailable.
+    if source_type in ("ambient_mic", "manual_text") and os.getenv("PAKKA_DISABLE_BRAIN") != "1":
+        brain_plan = reason_and_plan(db, clean, source_type=source_type, detected_lang=detected_lang)
+        if brain_plan is not None:
+            utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
+            outcome = execute_brain_plan(
+                db=db,
+                plan=brain_plan,
+                raw_text=clean,
+                utterance_id=utterance_id,
+                detected_lang=detected_lang,
+            )
+            utt = UtteranceLog(
+                id=utterance_id,
+                timestamp_ist=now_iso,
+                source_type=source_type,
+                stt_engine=stt_engine,
+                detected_lang=detected_lang,
+                transcript_text=clean,
+                audio_purged=audio_purged,
+                classification=outcome["classification"],
+                tone=outcome.get("tone"),
+                social_scene=outcome.get("social_scene"),
+                speak_decision=outcome.get("speak_decision"),
+                thought=outcome.get("thought"),
+                prism_scores_json=json.dumps(outcome["scores"]),
+            )
+            db.add(utt)
+            db.commit()
+            db.refresh(utt)
+            return {
+                "utterance": serialize_utterance(utt),
+                "commitments": [serialize_commitment(c) for c in outcome["commitments"]],
+                "notes": outcome["notes"],
+                "audio_purged": True,
+                "bytes_saved": 0,
+                "events_emitted": outcome["events_emitted"],
+                "assistant_reply": outcome["assistant_reply"],
+            }
+
+    # FALLBACK (offline / no API key / LLM timeout): deterministic slot + command router
     #    If Pakka just asked for a missing detail (city, phone number, clarification),
     #    treat the user's very next reply (even 1 word like "Bangalore" or "9876543210") as the answer.
     pending_slot = get_pending_slot()
@@ -402,7 +643,7 @@ def process_utterance(
             utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
             f_action = followup["action"]
             if f_action == "cancel":
-                reply_msg = "Theek hai, chhod diya!" if detected_lang == "hi-IN" else "Got it, skipped that!"
+                reply_msg = "Ji, theek hai — maine chhod diya hai." if detected_lang == "hi-IN" else "Sure, I've skipped that."
                 record_turn("user", clean, intent="followup_cancel")
                 record_turn("assistant", reply_msg, intent="followup_cancel")
                 tts = synthesize_speech(reply_msg, language_code=detected_lang)
@@ -502,13 +743,17 @@ def process_utterance(
         db.add(utt)
         db.commit()
         db.refresh(utt)
+        done_events = [
+            {"type": "COMMITMENT_COMPLETED", "commitment": cc}
+            for cc in (action_reply.get("completed_commitments") or [])
+        ]
         return {
             "utterance": serialize_utterance(utt),
             "commitments": [],
             "notes": [action_reply["saved_note"]] if action_reply.get("saved_note") else [],
             "audio_purged": True,
             "bytes_saved": 0,
-            "events_emitted": [],
+            "events_emitted": done_events,
             "assistant_reply": action_reply,
         }
 
@@ -605,10 +850,10 @@ def process_utterance(
         pack = research_and_prepare_task(title=clean[:90], counterparty=None, due_iso=None, draft_text=clean)
         web_n = int(pack.get("web_sources_count") or 0)
         answer_msg = (
-            f"Maine {web_n} live web results ke saath prep brief ready kar diya hai — neeche dekh ya download kar sakte ho!"
+            f"Maine {web_n} live web results ke saath aapka prep brief ready kar diya hai — neeche dekh ya download kar sakte hain."
             if (detected_lang == "hi-IN" and web_n > 0)
             else (
-                "Maine iske liye prep brief ready kar diya hai — neeche dekh ya download kar sakte ho!"
+                "Maine iske liye aapka prep brief ready kar diya hai — neeche dekh ya download kar sakte hain."
                 if detected_lang == "hi-IN"
                 else (
                     f"I searched the web ({web_n} live sources) and prepared your brief below — view or download it!"
@@ -707,6 +952,7 @@ def process_utterance(
                     best_classification = gate["classification"]
 
     if extracted:
+        extracted = _collapse_same_title_range_items(extracted, clean)
         for item in extracted:
             quote = (item.get("quote") or clean).strip()
             title = (item.get("title") or quote[:64]).strip()
@@ -717,6 +963,14 @@ def process_utterance(
             due_iso = resolve_indian_time_slot(quote, now_iso, item.get("due_iso"))
             if not due_iso and len(extracted) == 1:
                 due_iso = resolve_indian_time_slot(clean, now_iso, None)
+            range_text = clean if len(extracted) == 1 else quote
+            due_iso, end_iso, duration_minutes = resolve_time_range(
+                range_text,
+                now_iso,
+                due_iso,
+                llm_end_iso=item.get("end_iso"),
+                llm_duration_minutes=item.get("duration_minutes"),
+            )
             matched_id = item.get("matched_existing_id")
             is_reschedule = bool(item.get("is_reschedule"))
             is_update = bool(item.get("is_update"))
@@ -850,8 +1104,8 @@ def process_utterance(
                 created_or_updated.append(dup)
                 continue
 
-            # Deterministic collision check only — never trust LLM-guessed collision IDs
-            collision_id = _detect_collision(db, due_iso)
+            # Deterministic interval overlap check (uses duration_minutes!)
+            collision_id = _detect_collision(db, due_iso, duration_minutes=duration_minutes)
 
             cowork_data = {
                 "cowork_draft_text": None,
@@ -860,7 +1114,9 @@ def process_utterance(
                 "ics_payload": None,
             }
             if cls == "hard":
-                cowork_data = generate_first_mile_pack(title, quote, direction, counterparty, due_iso)
+                cowork_data = generate_first_mile_pack(
+                    title, quote, direction, counterparty, due_iso, duration_minutes=duration_minutes
+                )
 
             localized_draft = None
             localized_lang = None
@@ -876,6 +1132,8 @@ def process_utterance(
                 direction=direction,
                 counterparty=counterparty,
                 due_iso=due_iso,
+                end_iso=end_iso,
+                duration_minutes=duration_minutes,
                 status=gate["status"],
                 sincerity_prob=gate["sincerity_prob"],
                 deferral_count=0,
@@ -903,7 +1161,7 @@ def process_utterance(
                 other_title = other.title if other else "another task"
                 t_label = _fmt_time_short(c.due_iso)
                 alert_msg = (
-                    f"Dono Calendar pe save ho gaye — {t_label} pe '{c.title}' aur '{other_title}' overlap kar rahe hain. Chaaho toh baad mein shift kar sakte ho."
+                    f"Dono Calendar par save ho gaye hain — {t_label} par '{c.title}' aur '{other_title}' overlap kar rahe hain. Chahein toh baad mein shift kar sakte hain."
                     if detected_lang == "hi-IN"
                     else f"Both are scheduled at {t_label} — '{c.title}' overlaps with '{other_title}'. You can shift either anytime on your Calendar."
                 )
