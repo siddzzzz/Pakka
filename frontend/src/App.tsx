@@ -683,7 +683,7 @@ export default function App() {
   const mochiMessage = toast?.text
     ? toast.text
     : circuitTarget
-      ? `Nahi yaar! "${circuitTarget.title}" ko delay nahi kar sakte.`
+      ? `Kripya "${circuitTarget.title}" ko delay mat kijiye — bas 5 minute se shuru karte hain.`
       : assistantReply
         ? assistantReply.answer
         : micState === 'SPEECH_ACTIVE'

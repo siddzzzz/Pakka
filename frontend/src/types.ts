@@ -20,6 +20,10 @@ export interface Utterance {
   transcript_text: string
   audio_purged: boolean
   classification: 'hard' | 'soft' | 'filler' | 'chatter' | 'question' | 'note' | 'none'
+  tone?: string | null
+  social_scene?: string | null
+  speak_decision?: string | null
+  thought?: string | null
   prism_scores: PrismScores
 }
 
@@ -30,6 +34,8 @@ export interface Commitment {
   direction: 'outbound' | 'inbound'
   counterparty?: string | null
   due_iso?: string | null
+  end_iso?: string | null
+  duration_minutes?: number
   status: 'scheduled' | 'soft_maybe' | 'filler_dropped' | 'completed' | 'circuit_broken'
   sincerity_prob: number
   deferral_count: number
@@ -124,9 +130,18 @@ export interface AssistantReply {
   question: string
   answer: string
   intent?: string
+  thought?: string
+  tone?: string
+  social_scene?: string
+  speak_decision?: 'speak' | 'whisper_ui_only' | 'silent_shadow'
+  speak_confidence?: number
+  reply_language?: string
+  tools_executed?: string[]
+  should_speak?: boolean
   actions?: AssistantAction[]
   missing_contact?: { name: string; relation: string } | null
   saved_note?: NoteItem | null
+  completed_commitments?: Array<{ id: string; title: string; due_iso?: string | null }>
   today_free_slots: FreeSlot[]
   tomorrow_free_slots: FreeSlot[]
   audio_base64: string | null
@@ -311,6 +326,20 @@ export interface GapSuggestionResponse {
   free_minutes: number
   gap_label: string
   suggestion: Commitment | null
+}
+
+export interface CustomToolItem {
+  id: string
+  name: string
+  description: string
+  tool_kind: 'python_sandbox' | 'url_template'
+  parameters: Record<string, unknown>
+  code: string
+  url_template: string
+  usage_count: number
+  last_error?: string | null
+  created_at: string
+  updated_at: string
 }
 
 export type MicState = 'OFF' | 'LISTENING_SILENCE' | 'SPEECH_ACTIVE' | 'MUTED' | 'FLUSHING'

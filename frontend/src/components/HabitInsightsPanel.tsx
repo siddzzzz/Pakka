@@ -1,7 +1,7 @@
-import { ArrowRight, MessageCircle, Phone, Play, Plus, Shield, Sparkles, Trash2, UserPlus, Zap } from 'lucide-react'
+import { ArrowRight, MessageCircle, Phone, Play, Plus, Shield, Sparkles, Trash2, UserPlus, Wrench, Zap } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import type { ContactItem, ExcusesMirrorResponse, GapSuggestionResponse, IfThenRuleItem, TrustMemoryResponse } from '../types'
+import type { ContactItem, CustomToolItem, ExcusesMirrorResponse, GapSuggestionResponse, IfThenRuleItem, TrustMemoryResponse } from '../types'
 
 interface Props {
   refreshSignal?: number
@@ -13,6 +13,7 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
   const [mirror, setMirror] = useState<ExcusesMirrorResponse | null>(null)
   const [rules, setRules] = useState<IfThenRuleItem[]>([])
   const [contacts, setContacts] = useState<ContactItem[]>([])
+  const [customTools, setCustomTools] = useState<CustomToolItem[]>([])
   const [gap, setGap] = useState<GapSuggestionResponse | null>(null)
   const [newPhrase, setNewPhrase] = useState('')
   const [newAction, setNewAction] = useState('')
@@ -22,18 +23,20 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
 
   const loadAll = useCallback(async () => {
     try {
-      const [t, m, r, g, ct] = await Promise.all([
+      const [t, m, r, g, ct, tl] = await Promise.all([
         api.trustMemory(),
         api.excusesMirror(),
         api.listTriggers(),
         api.gapsNow(),
         api.listContacts(),
+        api.listCustomTools(),
       ])
       setTrust(t)
       setMirror(m)
       setRules(r.rules || [])
       setGap(g)
       setContacts(ct.contacts || [])
+      setCustomTools(tl.tools || [])
     } catch {
       // keep calm if backend is waking
     }
@@ -321,6 +324,67 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+
+      {/* 5. Agent Tool Forge (self-authored sandboxed tools created by Pakka Brain) */}
+      <section className="space-y-3 rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft">
+        <div>
+          <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#18181B]">
+            <Wrench className="h-4 w-4 text-emerald-600" /> Agent Tool Forge
+          </h3>
+          <p className="text-[11px] text-[#71717A]">
+            When Pakka needs a new capability (bill splitter, EMI/GST calc, custom launcher), it safely writes and reuses AST-sandboxed tools here.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          {customTools.length === 0 ? (
+            <p className="text-xs text-[#A1A1AA]">
+              No custom tools forged yet — ask Pakka something like “Split a ₹2450 dinner with 10% tip between 4 friends” and watch it build one!
+            </p>
+          ) : (
+            customTools.map((tl) => (
+              <div key={tl.id} className="rounded-xl border border-[#F0EDE8] bg-[#FAF9F6]/60 p-3 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-bold text-[#18181B]">{tl.name}</span>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#52525B] ring-1 ring-[#EAE7E1]">
+                        {tl.tool_kind === 'url_template' ? 'URL launcher' : 'Python sandbox'}
+                      </span>
+                      <span className="text-[10px] font-medium text-emerald-700">
+                        used {tl.usage_count}×
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-[#52525B]">{tl.description}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.deleteCustomTool(tl.id)
+                      onNotify(`Removed tool ${tl.name}`, 'neutral')
+                      loadAll()
+                    }}
+                    className="rounded-full p-1 text-[#A1A1AA] hover:bg-rose-50 hover:text-rose-600"
+                    title="Delete custom tool"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {tl.code && (
+                  <details className="mt-2">
+                    <summary className="cursor-pointer select-none text-[10px] font-semibold text-[#71717A] hover:text-[#18181B]">
+                      View sandboxed code
+                    </summary>
+                    <pre className="mt-1 max-h-40 overflow-x-auto rounded-lg bg-[#18181B] p-2.5 font-mono text-[10px] text-emerald-200">
+                      {tl.code}
+                    </pre>
+                  </details>
+                )}
               </div>
             ))
           )}

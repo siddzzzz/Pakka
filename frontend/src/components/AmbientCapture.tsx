@@ -268,12 +268,54 @@ export function AmbientCapture({
         <div className="animate-slide-up mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                Pakka Assistant
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                  Pakka Assistant
+                </span>
+                {assistantReply.tone && assistantReply.tone !== 'neutral' && (
+                  <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold capitalize text-emerald-800 ring-1 ring-emerald-200">
+                    {assistantReply.tone}
+                  </span>
+                )}
+                {assistantReply.speak_decision === 'whisper_ui_only' && (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                    Silent note
+                  </span>
+                )}
+                {assistantReply.social_scene && assistantReply.social_scene !== 'talking_to_pakka' && (
+                  <span className="rounded-full bg-white/75 px-2 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-100">
+                    {assistantReply.social_scene.replace('_', ' ')}
+                  </span>
+                )}
+                {assistantReply.reply_language && (
+                  <span className="rounded-full bg-white/80 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-700">
+                    {assistantReply.reply_language}
+                  </span>
+                )}
+                {assistantReply.tools_executed && assistantReply.tools_executed.length > 0 && (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                    {assistantReply.tools_executed.length} action{assistantReply.tools_executed.length > 1 ? 's' : ''}
+                  </span>
+                )}
               </div>
               <p className="mt-1 text-sm font-medium leading-relaxed text-[#18181B]">
                 {assistantReply.answer}
               </p>
+              {assistantReply.thought && (
+                <details className="mt-1.5 text-[11px] text-emerald-900/75">
+                  <summary className="cursor-pointer select-none font-semibold text-emerald-700 hover:text-emerald-900">
+                    How Pakka reasoned
+                  </summary>
+                  <p className="mt-1 rounded-lg bg-white/75 px-2.5 py-1.5 leading-snug ring-1 ring-emerald-100">
+                    {assistantReply.thought}
+                    {assistantReply.tools_executed && assistantReply.tools_executed.length > 0 && (
+                      <span className="mt-1 block font-mono text-[10px] text-emerald-700">
+                        Tools: {assistantReply.tools_executed.join(', ')}
+                      </span>
+                    )}
+                  </p>
+                </details>
+              )}
 
               {/* Executable 1-Tap Personal Assistant Actions (Call, WhatsApp, Links) */}
               {assistantReply.actions && assistantReply.actions.length > 0 && (

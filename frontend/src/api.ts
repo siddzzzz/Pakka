@@ -4,6 +4,7 @@ import type {
   Commitment,
   ContactItem,
   CoworkRunResult,
+  CustomToolItem,
   DebriefResponse,
   EmailScanResult,
   EmailStatus,
@@ -394,4 +395,26 @@ export const api = {
         body: JSON.stringify({ elapsed_seconds, progress_note, language_code }),
       },
     ),
+
+  listCustomTools: () => req<{ tools: CustomToolItem[] }>('/api/tools'),
+  createCustomTool: (payload: {
+    name: string
+    description: string
+    tool_kind?: 'python_sandbox' | 'url_template'
+    parameters?: Record<string, unknown>
+    code?: string
+    url_template?: string
+  }) =>
+    req<CustomToolItem>('/api/tools', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  runCustomTool: (id: string, args: Record<string, unknown>) =>
+    req<{ ok: boolean; tool: string; result: unknown }>(`/api/tools/${id}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ args }),
+    }),
+  deleteCustomTool: (id: string) => req<{ deleted: boolean; id: string }>(`/api/tools/${id}`, { method: 'DELETE' }),
 }

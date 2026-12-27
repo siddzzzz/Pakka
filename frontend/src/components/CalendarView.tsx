@@ -225,10 +225,11 @@ export function CalendarView({
 
       if (!timed[key]) timed[key] = []
       const clampedStart = Math.max(START_HOUR * 60, Math.min((END_HOUR - 1) * 60, mins))
+      const durMin = Math.max(30, Math.min(720, c.duration_minutes || DEFAULT_DURATION_MIN))
       timed[key].push({
         commitment: c,
         startMin: clampedStart,
-        endMin: Math.min(END_HOUR * 60, clampedStart + DEFAULT_DURATION_MIN),
+        endMin: Math.min(END_HOUR * 60, clampedStart + durMin),
       })
     }
 

@@ -56,7 +56,7 @@ function isImportantTask(title: string): boolean {
   ].some((k) => low.includes(k))
 }
 
-function formatFriendlyDue(iso?: string | null, nowRef?: Date): string {
+function formatFriendlyDue(iso?: string | null, nowRef?: Date, durationMinutes?: number): string {
   if (!iso) return 'Anytime'
   const dt = new Date(iso)
   if (Number.isNaN(dt.getTime())) return iso
@@ -67,17 +67,23 @@ function formatFriendlyDue(iso?: string | null, nowRef?: Date): string {
   const todayKey = fmt(now)
   const tmrwKey = fmt(new Date(now.getTime() + 86400000))
   const yestKey = fmt(new Date(now.getTime() - 86400000))
-  const time = dt.toLocaleTimeString('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  })
-  if (dayKey === todayKey) return `Today, ${time}`
-  if (dayKey === tmrwKey) return `Tomorrow, ${time}`
-  if (dayKey === yestKey) return `Yesterday, ${time}`
+  const fmtT = (d: Date) =>
+    d.toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    })
+  const time = fmtT(dt)
+  const dur = durationMinutes && durationMinutes > 60 ? durationMinutes : 0
+  const spanSuffix = dur
+    ? ` – ${fmtT(new Date(dt.getTime() + dur * 60000))} (${dur % 60 === 0 ? `${dur / 60}h` : `${(dur / 60).toFixed(1)}h`})`
+    : ''
+  if (dayKey === todayKey) return `Today, ${time}${spanSuffix}`
+  if (dayKey === tmrwKey) return `Tomorrow, ${time}${spanSuffix}`
+  if (dayKey === yestKey) return `Yesterday, ${time}${spanSuffix}`
   const dateLabel = dt.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric' })
-  return `${dateLabel}, ${time}`
+  return `${dateLabel}, ${time}${spanSuffix}`
 }
 
 function isPastDue(iso?: string | null, nowRef?: Date): boolean {
@@ -303,7 +309,7 @@ export function PromiseLedger({
                       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#71717A]">
                         <span className="inline-flex items-center gap-1">
                           <Clock className="h-3.5 w-3.5 text-[#A1A1AA]" />
-                          {formatFriendlyDue(c.due_iso, nowDate)}
+                          {formatFriendlyDue(c.due_iso, nowDate, c.duration_minutes)}
                         </span>
                         {!isSoft && isPastDue(c.due_iso, nowDate) && (
                           <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
