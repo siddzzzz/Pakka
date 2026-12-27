@@ -33,7 +33,7 @@ def _read_text(rel_path: str, limit: int = 16000) -> str:
 def _build_repo_dossier() -> str:
     try:
         files = subprocess.check_output(["git", "ls-files"], cwd=str(ROOT), text=True).splitlines()
-    except Exception:
+    except (subprocess.SubprocessError, OSError):
         files = []
 
     readme = _read_text("README.md", 16000)
@@ -55,7 +55,7 @@ def _build_repo_dossier() -> str:
         try:
             out = subprocess.run(["ffmpeg", "-i", str(mp4)], capture_output=True, text=True, timeout=8).stderr
             has_audio_in_mp4 = "YES (Bulbul v3 AAC audio stream verified)" if "Audio:" in out else "NO (video-only, silent)"
-        except Exception:
+        except (subprocess.SubprocessError, OSError):
             pass
 
     return (

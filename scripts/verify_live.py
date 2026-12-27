@@ -19,6 +19,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from backend.services.clone_service import list_cloned_voices  # noqa: E402
 from backend.services.cowork_service import run_cowork_managed_agent  # noqa: E402
+from backend.services.errors import UPSTREAM_ERRORS  # noqa: E402
 from backend.services.llm_service import extract_commitments  # noqa: E402
 from backend.services.prism_service import evaluate_sincerity  # noqa: E402
 from backend.services.token_factory_service import run_prism_vs_token_factory_race  # noqa: E402
@@ -32,7 +33,7 @@ def _run_check(name: str, fn) -> None:
         detail = fn()
         ms = int((time.perf_counter() - t0) * 1000)
         print(f"[OK]   {name:<26} ({ms:>5} ms)  {detail}")
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         ms = int((time.perf_counter() - t0) * 1000)
         print(f"[FAIL] {name:<26} ({ms:>5} ms)  {exc}")
 

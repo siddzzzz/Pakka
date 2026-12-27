@@ -60,7 +60,7 @@ export function TelemetryDrawer({ telemetry, onClose, onRefresh }: Props) {
                           className={`h-1.5 w-1.5 rounded-full ${
                             p.last_status === 'ok'
                               ? 'bg-[#10B981]'
-                              : p.last_status === 'fallback'
+                              : p.last_status === 'degraded' || p.last_status === 'fallback'
                                 ? 'bg-[#F59E0B]'
                                 : p.last_status === 'error'
                                   ? 'bg-[#EF4444]'
@@ -101,7 +101,7 @@ export function TelemetryDrawer({ telemetry, onClose, onRefresh }: Props) {
                         className={
                           ev.status === 'ok'
                             ? 'text-[#10B981]'
-                            : ev.status === 'fallback'
+                            : ev.status === 'degraded' || ev.status === 'fallback'
                               ? 'text-[#F59E0B]'
                               : 'text-[#EF4444]'
                         }

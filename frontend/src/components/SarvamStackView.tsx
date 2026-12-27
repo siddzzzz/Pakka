@@ -650,7 +650,7 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
                           className={`h-2 w-2 rounded-full ${
                             p.last_status === 'ok'
                               ? 'bg-emerald-500'
-                              : p.last_status === 'fallback'
+                              : p.last_status === 'degraded' || p.last_status === 'fallback'
                                 ? 'bg-amber-400'
                                 : p.last_status === 'error'
                                   ? 'bg-rose-500'

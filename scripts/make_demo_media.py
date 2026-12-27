@@ -347,10 +347,10 @@ def main() -> None:
             try:
                 proc.terminate()
                 proc.wait(timeout=5)
-            except Exception:
+            except (subprocess.SubprocessError, OSError):
                 try:
                     proc.kill()
-                except Exception:
+                except OSError:
                     pass
 
 
