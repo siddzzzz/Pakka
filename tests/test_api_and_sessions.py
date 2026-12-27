@@ -4,10 +4,15 @@ import unittest
 
 from fastapi.testclient import TestClient
 
+from backend.db import init_db
 from backend.main import app
 
 
 class TestMultiSessionAPIIsolation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        init_db()
+
     def setUp(self) -> None:
         self.client = TestClient(app)
         self.s1 = {"X-Pakka-Session": "pytest_sess_alpha_01"}
