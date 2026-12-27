@@ -179,8 +179,19 @@ cd Pakka
 cp .env.example .env            # Add SARVAM_API_KEY=...
 pip install -r requirements.txt
 
-# Windows 1-click launcher (API :8765 + UI :5199)
+# Windows 1-click launcher (starts both API :8765 + UI :5199)
 start-windows.bat
+
+# Or start manually in two terminals (macOS / Linux / Windows):
+
+# Terminal 1 — Backend API (FastAPI + SQLite on :8765)
+python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8765
+
+# Terminal 2 — Frontend UI (Vite + React on :5199)
+cd frontend
+npm install
+npm run dev -- --port 5199
+# Open http://localhost:5199 (Swagger API docs: http://localhost:8765/docs)
 
 # Verification commands
 python -m unittest discover -s tests -v         # 154 offline unit & API tests
