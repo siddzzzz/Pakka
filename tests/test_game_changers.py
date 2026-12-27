@@ -201,7 +201,7 @@ class TestGameChangersOffline(unittest.TestCase):
         self.client.post("/api/demo/instant", headers=self.hdr, json={"reset_first": True})
         cid = self.client.get("/api/ledger", headers=self.hdr).json()["outbound"][0]["id"]
         with patch(
-            "backend.main.body_double_checkin",
+            "backend.routers.game_changers.body_double_checkin",
             return_value={"reply_text": "Keep going!", "elapsed_seconds": 120, "audio_base64": "BBBB", "audio_format": "mp3"},
         ):
             res = self.client.post(
