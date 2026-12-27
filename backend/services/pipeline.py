@@ -12,6 +12,7 @@ from backend.db import Commitment, Note, UtteranceLog, now_ist_iso
 from backend.services.action_agent_service import research_and_prepare_task
 from backend.services.assistant_service import answer_schedule_question
 from backend.services.cowork_service import build_calendar_and_wa_links, generate_first_mile_pack
+from backend.services.errors import PARSE_ERRORS
 from backend.services.llm_service import extract_commitments, force_extract_commitments
 from backend.services.prism_service import evaluate_deferral_risk, evaluate_sincerity
 from backend.services.translate_service import translate_text
@@ -31,12 +32,13 @@ _INDIC_SCRIPT_RANGES = (
 
 _STOP_WORDS = {
     "the", "and", "for", "with", "from", "that", "this", "have", "will", "task", "plan",
-    "today", "tomorrow", "kal", "aaj", "parso", "hai", "hain", "karna", "kar", "baje",
-    "morning", "evening", "night", "subah", "shaam", "raat", "send", "pay", "get",
+    "today", "tomorrow", "tonight", "later", "soon", "now", "morning", "afternoon", "evening", "night",
+    "kal", "aaj", "parso", "hai", "hain", "karna", "kar", "baje",
+    "subah", "dopahar", "shaam", "raat", "send", "pay", "get", "make", "done",
 }
 
 
-def detect_indic_language(text: str, fallback_lang: str = "hi-IN") -> str:
+def detect_indic_language(text: str, default_lang: str = "hi-IN") -> str:
     """Detect Indian language from Unicode script so typed or STT text auto-routes to Mayura & Bulbul."""
     counts: Dict[str, int] = {}
     for ch in text or "":
@@ -46,10 +48,10 @@ def detect_indic_language(text: str, fallback_lang: str = "hi-IN") -> str:
                 counts[code] = counts.get(code, 0) + 1
                 break
     if not counts:
-        return fallback_lang or "en-IN"
+        return default_lang or "en-IN"
     top_code = max(counts, key=counts.get)
     # Preserve Marathi if caller explicitly chose mr-IN and text uses Devanagari
-    if top_code == "hi-IN" and fallback_lang == "mr-IN":
+    if top_code == "hi-IN" and default_lang == "mr-IN":
         return "mr-IN"
     return top_code
 
@@ -121,7 +123,7 @@ def is_addressed_to_pakka(text: str, source_type: str = "ambient_mic", llm_flagg
 
 def resolve_indian_time_slot(text: str, now_iso: str, existing_due_iso: str | None = None) -> str | None:
     """
-    Deterministic IST time-slot fallback for natural Indian phrases:
+    Deterministic IST time-slot resolver for natural Indian phrases:
       - subah/morning -> 09:00
       - dopahar/afternoon -> 14:00
       - shaam/evening -> 18:00
@@ -134,7 +136,7 @@ def resolve_indian_time_slot(text: str, now_iso: str, existing_due_iso: str | No
     low = (text or "").lower()
     try:
         base_dt = datetime.fromisoformat(existing_due_iso) if existing_due_iso else datetime.fromisoformat(now_iso)
-    except Exception:
+    except (ValueError, TypeError):
         return existing_due_iso
 
     # Pick target date if no existing date was resolved
@@ -190,14 +192,14 @@ def _fmt_time_short(due_iso: str | None) -> str:
     try:
         dt = datetime.fromisoformat(due_iso)
         return dt.strftime("%I:%M %p").lstrip("0")
-    except Exception:
+    except (ValueError, TypeError):
         return "us time"
 
 
 def serialize_utterance(u: UtteranceLog) -> Dict[str, Any]:
     try:
         scores = json.loads(u.prism_scores_json)
-    except Exception:
+    except (json.JSONDecodeError, TypeError, ValueError):
         scores = {"hard": 0.0, "soft": 0.0, "filler": 1.0}
     return {
         "id": u.id,
@@ -241,7 +243,7 @@ def _detect_collision(db: Session, due_iso: str | None, exclude_id: str | None =
         return None
     try:
         target = datetime.fromisoformat(due_iso)
-    except Exception:
+    except PARSE_ERRORS:
         return None
     active = db.query(Commitment).filter(Commitment.status.in_(["scheduled", "circuit_broken", "soft_maybe"])).all()
     for other in active:
@@ -253,7 +255,7 @@ def _detect_collision(db: Session, due_iso: str | None, exclude_id: str | None =
             odt = datetime.fromisoformat(other.due_iso)
             if abs((target - odt).total_seconds()) <= 45 * 60:
                 return other.id
-        except Exception:
+        except PARSE_ERRORS:
             continue
     return None
 
@@ -276,7 +278,7 @@ def process_utterance(
                -> SQLite persistence + WS events
     """
     clean = (transcript or "").strip()
-    detected_lang = detect_indic_language(clean, fallback_lang=detected_lang)
+    detected_lang = detect_indic_language(clean, default_lang=detected_lang)
     now_iso = now_ist_iso()
     events_emitted: List[Dict[str, Any]] = []
 
@@ -307,7 +309,7 @@ def process_utterance(
                 if 0 <= age_sec <= 180 and (u.transcript_text or "").strip():
                     hhmm = u.timestamp_ist[11:16] if len(u.timestamp_ist) >= 16 else ""
                     kept_lines.append(f"[{hhmm}] {(u.transcript_text or '').strip()[:220]}")
-            except Exception:
+            except PARSE_ERRORS:
                 continue
         if kept_lines:
             recent_context = "\n".join(kept_lines)[-900:]
@@ -463,7 +465,7 @@ def process_utterance(
             title = (item.get("title") or quote[:64]).strip()
             direction = item.get("direction") if item.get("direction") in ("outbound", "inbound") else "outbound"
             counterparty = item.get("counterparty") or ("Self" if direction == "outbound" else "Contact")
-            # Strictly scope time fallback to the item's own tight quote first so timings
+            # Strictly scope time resolution to the item's own tight quote first so timings
             # from other tasks in a long multi-person chat never cross-contaminate!
             due_iso = resolve_indian_time_slot(quote, now_iso, item.get("due_iso"))
             if not due_iso and len(extracted) == 1:

@@ -52,6 +52,7 @@ from backend.services.email_service import get_email_status, scan_and_schedule_e
 from backend.services.cowork_service import build_calendar_and_wa_links, generate_first_mile_pack, run_cowork_managed_agent
 from backend.services.demo_service import DEMO_SCENARIOS, load_instant_demo
 from backend.services.doc_service import parse_document_bytes
+from backend.services.errors import DB_ERRORS, PARSE_ERRORS, UPSTREAM_ERRORS
 from backend.services.limits import check_and_record_paid_call, get_usage_snapshot
 from backend.services.llm_service import generate_debrief_script
 from backend.services.mcp_service import handle_mcp_request
@@ -110,7 +111,7 @@ class ConnectionManager:
         for ws in conns:
             try:
                 await ws.send_json(event)
-            except Exception:
+            except (WebSocketDisconnect, RuntimeError, OSError):
                 stale.append(ws)
         for ws in stale:
             self.disconnect(ws, sid)
@@ -174,9 +175,9 @@ async def reminder_ticker() -> None:
                             },
                             session_id=c.session_id,
                         )
-                except Exception:
+                except (ValueError, TypeError, RuntimeError, OSError):
                     continue
-        except Exception:
+        except DB_ERRORS:
             pass
         finally:
             db.close()
@@ -349,7 +350,7 @@ async def ingest_document(
             filename=file.filename or "notice.pdf",
             language_code=language_code,
         )
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         raise HTTPException(status_code=502, detail=f"Document AI failed: {exc}") from exc
     finally:
         del raw
@@ -662,7 +663,7 @@ async def email_scan(request: Request, payload: Dict[str, Any] | None = None, db
     lang = str((payload or {}).get("language_code") or "en-IN")
     try:
         res = scan_and_schedule_emails(db, use_sample=use_sample, language_code=lang)
-    except Exception as exc:
+    except (UPSTREAM_ERRORS, OSError) as exc:
         raise HTTPException(status_code=502, detail=f"Email scan failed: {exc}") from exc
     await ws_manager.broadcast({"type": "INGEST_UPDATE", "data": {"source": "email_scan"}})
     return res
@@ -690,7 +691,7 @@ async def voice_clone_register(
         raise HTTPException(status_code=413, detail="Voice sample exceeds 5 MB limit")
     try:
         return register_cloned_voice(raw, filename=file.filename or "sample.wav", name=name, language=language_code)
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         raise HTTPException(status_code=502, detail=f"Voice cloning failed: {exc}") from exc
     finally:
         del raw
@@ -870,7 +871,7 @@ async def content_studio_dub(
             job_name=job_name,
             content_type=file.content_type or "audio/wav",
         )
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         raise HTTPException(status_code=502, detail=f"Content Studio dubbing failed: {exc}") from exc
     finally:
         del raw
@@ -916,7 +917,7 @@ async def websocket_voice_agent(ws: WebSocket, commitment_id: str):
             transcript_callback=lambda msg: ws.send_json({"type": "transcript", "data": str(msg)}),
             event_callback=lambda msg: ws.send_json({"type": "event", "data": str(msg)}),
         )
-        mode = "samvaad_live" if samvaad_agent is not None else "browser_conversation_fallback"
+        mode = "samvaad_live" if samvaad_agent is not None else "browser_conversation_mode"
         await ws.send_json(
             {
                 "type": "ready",
@@ -930,10 +931,10 @@ async def websocket_voice_agent(ws: WebSocket, commitment_id: str):
         if samvaad_agent is not None:
             try:
                 await samvaad_agent.start()
-            except Exception as exc:
-                mode = "browser_conversation_fallback"
+            except UPSTREAM_ERRORS as exc:
+                mode = "browser_conversation_mode"
                 samvaad_agent = None
-                await ws.send_json({"type": "notice", "detail": f"Samvaad fallback active: {exc}"})
+                await ws.send_json({"type": "notice", "detail": f"Samvaad unavailable, switched to browser mode: {exc}"})
 
         while True:
             raw_msg = await ws.receive_text()
@@ -953,7 +954,7 @@ async def websocket_voice_agent(ws: WebSocket, commitment_id: str):
                 break
     except WebSocketDisconnect:
         pass
-    except Exception:
+    except (json.JSONDecodeError, PARSE_ERRORS, RuntimeError, OSError):
         pass
     finally:
         db.close()
@@ -968,5 +969,5 @@ async def websocket_events(ws: WebSocket):
             await ws.receive_text()
     except WebSocketDisconnect:
         ws_manager.disconnect(ws, sid)
-    except Exception:
+    except (RuntimeError, OSError):
         ws_manager.disconnect(ws, sid)

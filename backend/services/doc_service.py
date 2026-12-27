@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from backend.config import get_sarvam_client
+from backend.services.errors import BUFFER_ERRORS, UPSTREAM_ERRORS
 from backend.services.telemetry import log_telemetry
 
 
@@ -84,7 +85,7 @@ def parse_document_bytes(
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("document_ai", "sarvam-vision", "parse", latency, "ok", f"{filename} ({len(text)} chars)")
         return {"text": text, "engine": "document_ai", "job_id": job_id}
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("document_ai", "sarvam-vision", "parse", latency, "error", str(exc))
         raise
@@ -93,6 +94,6 @@ def parse_document_bytes(
             buf.seek(0)
             buf.truncate(0)
             buf.close()
-        except Exception:
+        except BUFFER_ERRORS:
             pass
         del buf

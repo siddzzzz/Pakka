@@ -109,7 +109,7 @@ class TelemetryEvent(Base):
     model = Column(String, nullable=False)
     operation = Column(String, nullable=False)
     latency_ms = Column(Integer, nullable=False, default=0)
-    status = Column(String, nullable=False)  # 'ok' | 'fallback' | 'error'
+    status = Column(String, nullable=False)  # 'ok' | 'degraded' | 'error'
     detail = Column(Text, nullable=True)
 
 

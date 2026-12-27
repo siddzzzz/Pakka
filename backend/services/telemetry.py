@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import SARVAM_PRODUCTS_CATALOG
 from backend.db import SessionLocal, TelemetryEvent, now_ist_iso
+from backend.services.errors import DB_ERRORS
 
 
 def log_telemetry(
@@ -32,7 +33,7 @@ def log_telemetry(
         )
         db.add(ev)
         db.commit()
-    except Exception:
+    except DB_ERRORS:
         db.rollback()
     finally:
         db.close()

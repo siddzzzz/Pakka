@@ -107,7 +107,7 @@ def fetch_recent_emails(limit: int = 8) -> List[Dict[str, str]]:
     finally:
         try:
             conn.logout()
-        except Exception:
+        except (imaplib.IMAP4.error, OSError):
             pass
 
 

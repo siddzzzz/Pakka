@@ -18,6 +18,7 @@ from sarvam_conv_ai_sdk.messages.types import UserIdentifierType
 
 from backend.config import get_sarvam_client, settings
 from backend.services.clone_service import synthesize_cloned_nudge
+from backend.services.errors import UPSTREAM_ERRORS
 from backend.services.telemetry import log_telemetry
 from backend.services.tts_service import synthesize_speech
 
@@ -187,7 +188,7 @@ def build_samvaad_config() -> Dict[str, Any]:
             )
             meta["interaction_config_ready"] = True
             meta["user_identifier"] = cfg.user_identifier
-        except Exception as exc:
+        except UPSTREAM_ERRORS as exc:
             meta["interaction_config_error"] = str(exc)
     return meta
 
@@ -267,9 +268,9 @@ def respond_circuit_breaker(
         reply = (resp.choices[0].message.content or "").strip()
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("voice_agents", "sarvam-105b-conversations", "circuit_breaker_turn", latency, "ok", reply[:80])
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         reply = f"Solid start. Use that exact draft for '{title}' and hit Break Loop to lock it into Cowork."
-        log_telemetry("voice_agents", "sarvam-105b-conversations", "circuit_breaker_turn", int((time.perf_counter() - t0) * 1000), "fallback", str(exc))
+        log_telemetry("voice_agents", "sarvam-105b-conversations", "circuit_breaker_turn", int((time.perf_counter() - t0) * 1000), "degraded", str(exc))
 
     audio_res = synthesize_speech(reply, language_code=language_code)
     return {

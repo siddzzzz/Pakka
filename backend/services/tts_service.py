@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict
 
 from backend.config import LANGUAGE_MAP, get_sarvam_client, settings
+from backend.services.errors import UPSTREAM_ERRORS
 from backend.services.telemetry import log_telemetry
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -67,7 +68,7 @@ def synthesize_speech(
             "speaker": chosen_speaker,
             "language_code": lang,
         }
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("bulbul", settings.sarvam_bulbul_model, f"tts->{lang}", latency, "error", str(exc))
         return {

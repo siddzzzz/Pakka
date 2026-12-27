@@ -4,6 +4,7 @@ import time
 from typing import Any, Dict
 
 from backend.config import PRISM_THRESHOLDS, get_sarvam_client, settings
+from backend.services.errors import UPSTREAM_ERRORS
 from backend.services.telemetry import log_telemetry
 
 
@@ -22,7 +23,7 @@ def _extract_choice_probs(answer: Any, keys: list[str]) -> Dict[str, float]:
                 raw_probs = {str(k): float(v) for k, v in val.items()}
                 break
 
-    # Fallback if SDK returns dict-like model_dump
+    # Handle SDK returning dict-like model_dump
     if not raw_probs and hasattr(answer, "model_dump"):
         dumped = answer.model_dump()
         for attr in ("probabilities", "probs", "scores", "distribution"):
@@ -107,7 +108,7 @@ def evaluate_sincerity(quote: str, context: str = "") -> Dict[str, Any]:
             "scores": {"hard": hard, "soft": soft, "filler": filler},
             "sincerity_prob": hard,
         }
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_prism", settings.sarvam_prism_model, "sincerity_gate", latency, "error", str(exc))
         # Return neutral soft classification on transient API error
@@ -168,9 +169,9 @@ def evaluate_deferral_risk(title: str, deferral_count: int, quote: str) -> Dict[
             "legitimate_reschedule": probs["legitimate_reschedule"],
             "trigger_circuit_breaker": trigger,
         }
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         latency = int((time.perf_counter() - t0) * 1000)
-        log_telemetry("sarvam_prism", settings.sarvam_prism_model, "deferral_risk_gate", latency, "fallback", str(exc))
+        log_telemetry("sarvam_prism", settings.sarvam_prism_model, "deferral_risk_gate", latency, "degraded", str(exc))
         loop_prob = 0.78 if deferral_count >= 2 else 0.35
         return {
             "procrastination_loop": loop_prob,

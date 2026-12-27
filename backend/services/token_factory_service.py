@@ -9,6 +9,7 @@ from openai import OpenAI
 
 from backend.config import settings
 from backend.db import now_ist_iso
+from backend.services.errors import UPSTREAM_ERRORS
 from backend.services.prism_service import evaluate_sincerity
 from backend.services.telemetry import log_telemetry
 
@@ -87,7 +88,7 @@ def verify_with_token_factory(
                     "status": "ok",
                 }
             )
-        except Exception as exc:
+        except UPSTREAM_ERRORS as exc:
             latency = int((time.perf_counter() - t0) * 1000)
             log_telemetry("token_factory", model_id, "multi_model_verify", latency, "error", str(exc))
             results.append(

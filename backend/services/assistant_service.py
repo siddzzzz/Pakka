@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from backend.config import get_sarvam_client, settings
 from backend.db import Commitment, now_ist
 from backend.services.cowork_service import build_calendar_and_wa_links
+from backend.services.errors import PARSE_ERRORS, UPSTREAM_ERRORS
 from backend.services.telemetry import log_telemetry
 from backend.services.translate_service import translate_text
 from backend.services.tts_service import synthesize_speech
@@ -59,7 +60,7 @@ def _load_day_commitments(db: Session, date_str: str) -> List[Dict[str, Any]]:
                         "is_all_day": start_min == 0,
                     }
                 )
-        except Exception:
+        except PARSE_ERRORS:
             continue
     items.sort(key=lambda x: x["start_min"])
     return items
@@ -166,13 +167,13 @@ def answer_schedule_question(
         answer = (resp.choices[0].message.content or "").strip()
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "assistant_schedule_qa", latency, "ok", question[:60])
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         answer = (
             f"Kal free slots: {', '.join(s['label'] for s in tmrw_free[:3]) or 'poora din open hai'}."
             if language_code == "hi-IN"
             else f"Tomorrow you are free during: {', '.join(s['label'] for s in tmrw_free[:3]) or 'the whole day'}."
         )
-        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "assistant_schedule_qa", int((time.perf_counter() - t0) * 1000), "fallback", str(exc))
+        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "assistant_schedule_qa", int((time.perf_counter() - t0) * 1000), "degraded", str(exc))
 
     audio_b64 = None
     audio_fmt = "wav"
@@ -233,7 +234,7 @@ def resolve_commitment_conflict(
         chosen_iso = free_slots[0]["start_iso"]
         chosen_label = _fmt_min(free_slots[0]["start_min"])
     if not chosen_iso:
-        # Fallback: next day 10 AM IST
+        # Next day 10 AM IST when today is completely booked
         next_date = (old_dt + timedelta(days=1)).strftime("%Y-%m-%d")
         chosen_iso = f"{next_date}T10:00:00+05:30"
         chosen_label = f"{next_date} 10:00 AM"
@@ -266,8 +267,8 @@ def resolve_commitment_conflict(
         if candidate:
             reschedule_note = candidate
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "resolve_conflict_draft", int((time.perf_counter() - t0) * 1000), "ok", f"{c.title} -> {chosen_label}")
-    except Exception as exc:
-        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "resolve_conflict_draft", int((time.perf_counter() - t0) * 1000), "fallback", str(exc))
+    except UPSTREAM_ERRORS as exc:
+        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "resolve_conflict_draft", int((time.perf_counter() - t0) * 1000), "degraded", str(exc))
 
     localized_note = None
     if target_language_code and target_language_code != "en-IN":

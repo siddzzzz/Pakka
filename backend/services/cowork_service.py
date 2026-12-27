@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from sarvam_managed_agents import AgentSpec, Limits, SarvamManagedAgents, function_tool
 
 from backend.config import get_sarvam_client, settings
+from backend.services.errors import PARSE_ERRORS, UPSTREAM_ERRORS
 from backend.services.telemetry import log_telemetry
 
 IST = ZoneInfo(settings.pakka_timezone)
@@ -23,7 +24,7 @@ def _parse_due_dt(due_iso: str | None) -> datetime:
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=IST)
             return dt.astimezone(IST)
-        except Exception:
+        except PARSE_ERRORS:
             pass
     base = datetime.now(IST) + timedelta(hours=2)
     return base.replace(minute=0, second=0, microsecond=0)
@@ -60,6 +61,7 @@ def build_calendar_and_wa_links(
     wa_msg = draft_text.strip().splitlines()[0][:500] if draft_text.strip() else title
     wa_url = f"https://wa.me/?text={urllib.parse.quote(wa_msg)}"
 
+    ics_description = details.replace("\r\n", "\n").replace("\n", "\\n")
     uid = f"{uuid.uuid4().hex}@pakka.app"
     ics_payload = "\r\n".join(
         [
@@ -72,7 +74,7 @@ def build_calendar_and_wa_links(
             f"DTSTART:{s_utc}",
             f"DTEND:{e_utc}",
             f"SUMMARY:{summary}",
-            f"DESCRIPTION:{details.replace(chr(10), '\\\\n')}",
+            f"DESCRIPTION:{ics_description}",
             "END:VEVENT",
             "END:VCALENDAR",
         ]
@@ -204,14 +206,14 @@ def run_cowork_managed_agent(prompt: str, title: str = "commitment") -> Dict[str
                     "latency_ms": latency,
                     "status": "ok",
                 }
-        except Exception as exc:
+        except UPSTREAM_ERRORS as exc:
             latency = int((time.perf_counter() - t0) * 1000)
-            log_telemetry("cowork", "managed-agents-sdk", "cowork_run", latency, "fallback", str(exc)[:140])
-            fallback_err = str(exc)
+            log_telemetry("cowork", "managed-agents-sdk", "cowork_run", latency, "degraded", str(exc)[:140])
+            upstream_err = str(exc)
     else:
-        fallback_err = "SARVAM_API_KEY not configured"
+        upstream_err = "SARVAM_API_KEY not configured"
 
-    # Graceful fallback to direct Sarvam 105B execution so the user still gets a crisp pack
+    # Direct Sarvam 105B backup path so the user still receives a crisp action pack
     t1 = time.perf_counter()
     try:
         client = get_sarvam_client()
@@ -229,16 +231,16 @@ def run_cowork_managed_agent(prompt: str, title: str = "commitment") -> Dict[str
         log_telemetry("cowork", f"managed-agents/{settings.sarvam_llm_model}", "cowork_run", latency, "ok", title[:60])
         return {
             "output": output,
-            "engine": f"cowork-fallback/{settings.sarvam_llm_model}",
+            "engine": f"cowork-105b/{settings.sarvam_llm_model}",
             "agent_name": spec.name,
             "tools": tool_names,
             "latency_ms": latency,
-            "status": "fallback",
-            "note": fallback_err[:180],
+            "status": "degraded",
+            "note": upstream_err[:180],
         }
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         latency = int((time.perf_counter() - t1) * 1000)
-        log_telemetry("cowork", "fallback-template", "cowork_run", latency, "error", str(exc)[:140])
+        log_telemetry("cowork", "template-backup", "cowork_run", latency, "error", str(exc)[:140])
         return {
             "output": (
                 f"Hi there, quick update on {title}. Sharing the first draft shortly.\n\n"
@@ -246,11 +248,11 @@ def run_cowork_managed_agent(prompt: str, title: str = "commitment") -> Dict[str
                 "2. Write 2 rough bullet points to break inertia.\n"
                 "3. Review and send manually."
             ),
-            "engine": "fallback-template",
+            "engine": "template-backup",
             "agent_name": spec.name,
             "tools": tool_names,
             "latency_ms": latency,
-            "status": "fallback",
+            "status": "error",
             "note": str(exc)[:180],
         }
 
@@ -319,14 +321,14 @@ def generate_first_mile_pack(
             engine = "cowork-105b"
             latency = int((time.perf_counter() - t1) * 1000)
             log_telemetry("cowork", f"managed-agents/{settings.sarvam_llm_model}", "first_mile_pack", latency, "ok", title[:60])
-        except Exception as exc:
+        except UPSTREAM_ERRORS as exc:
             draft_text = (
                 f"Hi {counterparty or 'there'}, quick update on: {title}. Sharing the first draft shortly.\n\n"
                 f"1. Open the file/message thread for '{title}' (2 min).\n"
                 "2. Write 2 rough bullet points to break inertia.\n"
                 f"3. Send before {due_iso or 'end of day'}."
             )
-            log_telemetry("cowork", "fallback-template", "first_mile_pack", int((time.perf_counter() - t1) * 1000), "fallback", str(exc))
+            log_telemetry("cowork", "template-backup", "first_mile_pack", int((time.perf_counter() - t1) * 1000), "error", str(exc))
 
     links = build_calendar_and_wa_links(title, counterparty, direction, due_iso, draft_text)
     return {

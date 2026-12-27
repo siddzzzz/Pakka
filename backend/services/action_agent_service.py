@@ -10,6 +10,7 @@ from typing import Any, Dict, List
 import httpx
 
 from backend.config import get_sarvam_client, settings
+from backend.services.errors import UPSTREAM_ERRORS
 from backend.services.telemetry import log_telemetry
 
 _DDG_LINK_RE = re.compile(
@@ -87,7 +88,7 @@ def _clean_search_query(raw_title: str, is_interview: bool) -> str:
                 "backend", "frontend", "fullstack", "engineer", "developer", "sde", "analyst", "software",
             )
         ]
-        topic = " ".join(core[:2] or words[:2]).strip()
+        topic = " ".join(core[:2]).strip()
         return f"{topic} interview".strip() if topic else "software interview"
     return " ".join(words[:4]).strip() or (raw_title or "")[:60]
 
@@ -96,7 +97,7 @@ def _search_web_snippets(query: str, max_results: int = 4) -> List[Dict[str, str
     """
     Live internet search with fast Indian-reachable sources:
       1) Google News RSS (en-IN) — reliable, zero key, works on Indian ISPs & Render
-      2) DuckDuckGo HTML fallback (short 3.5s timeout)
+      2) DuckDuckGo HTML secondary search (short 3.5s timeout)
     Gracefully returns [] if offline.
     """
     clean_q = (query or "").strip()[:140]
@@ -111,8 +112,8 @@ def _search_web_snippets(query: str, max_results: int = 4) -> List[Dict[str, str
             latency = int((time.perf_counter() - t0) * 1000)
             log_telemetry("cowork", "web-search/gnews-rss", "live_research", latency, "ok", f"{len(results)} results")
             return results
-    except Exception as exc:
-        log_telemetry("cowork", "web-search/gnews-rss", "live_research", int((time.perf_counter() - t0) * 1000), "fallback", str(exc)[:120])
+    except (httpx.HTTPError, ET.ParseError, OSError, ValueError) as exc:
+        log_telemetry("cowork", "web-search/gnews-rss", "live_research", int((time.perf_counter() - t0) * 1000), "degraded", str(exc)[:120])
 
     try:
         resp = httpx.get(
@@ -143,11 +144,11 @@ def _search_web_snippets(query: str, max_results: int = 4) -> List[Dict[str, str
                 if len(results) >= max_results:
                     break
         latency = int((time.perf_counter() - t0) * 1000)
-        log_telemetry("cowork", "web-search/ddg", "live_research", latency, "ok" if results else "fallback", f"{len(results)} results")
+        log_telemetry("cowork", "web-search/ddg", "live_research", latency, "ok" if results else "degraded", f"{len(results)} results")
         return results
-    except Exception as exc:
+    except (httpx.HTTPError, OSError, ValueError) as exc:
         latency = int((time.perf_counter() - t0) * 1000)
-        log_telemetry("cowork", "web-search/ddg", "live_research", latency, "fallback", str(exc)[:120])
+        log_telemetry("cowork", "web-search/ddg", "live_research", latency, "degraded", str(exc)[:120])
         return []
 
 
@@ -318,8 +319,8 @@ def research_and_prepare_task(
             "ok",
             f"{title[:45]} ({len(web_results)} web hits)",
         )
-    except Exception as exc:
-        log_telemetry("cowork", "research-agent/fallback", "research_and_prep", int((time.perf_counter() - t0) * 1000), "fallback", str(exc))
+    except UPSTREAM_ERRORS as exc:
+        log_telemetry("cowork", "research-agent/degraded", "research_and_prep", int((time.perf_counter() - t0) * 1000), "degraded", str(exc))
 
     amount_inr = detected_amount
     if amount_inr is None and isinstance(parsed.get("amount_inr"), (int, float)) and parsed["amount_inr"] > 0:

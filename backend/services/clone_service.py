@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict, List
 
 from backend.config import get_sarvam_client, settings
+from backend.services.errors import BUFFER_ERRORS, UPSTREAM_ERRORS
 from backend.services.telemetry import log_telemetry
 
 _ACTIVE_VOICE_ID: str | None = None
@@ -23,7 +24,7 @@ def _zero_and_close(buf: io.BytesIO) -> None:
         buf.seek(0)
         buf.truncate(0)
         buf.close()
-    except Exception:
+    except BUFFER_ERRORS:
         pass
 
 
@@ -61,7 +62,7 @@ def list_cloned_voices(limit: int = 10) -> Dict[str, Any]:
             "voices": voices,
             "status": "ok",
         }
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("content_studio", "voice-library", "list_voices", latency, "error", str(exc)[:140])
         return {
@@ -106,7 +107,7 @@ def register_cloned_voice(
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("content_studio", "instant-voice-clone", "create_voice", latency, "ok", str(voice_id))
         return {"voice_id": str(voice_id), "name": name, "status": "created"}
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("content_studio", "instant-voice-clone", "create_voice", latency, "error", str(exc))
         raise
@@ -169,7 +170,7 @@ def start_content_studio_dub(
             "latency_ms": latency,
             "status": "started",
         }
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("content_studio", "dubbing-pipeline", "dub_start", latency, "error", str(exc)[:140])
         raise
@@ -207,7 +208,7 @@ def synthesize_cloned_nudge(text: str, language_code: str = "hi-IN") -> Dict[str
             "engine": "content_studio_clone",
             "voice_id": voice_id,
         }
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         latency = int((time.perf_counter() - t0) * 1000)
-        log_telemetry("content_studio", "instant-voice-clone", "clone_nudge", latency, "fallback", str(exc))
+        log_telemetry("content_studio", "instant-voice-clone", "clone_nudge", latency, "degraded", str(exc))
         return {"audio_base64": None, "format": "mp3", "engine": "content_studio_error", "error": str(exc)}

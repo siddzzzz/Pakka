@@ -7,6 +7,7 @@ import time
 from typing import Any, Dict, List
 
 from backend.config import get_sarvam_client, settings
+from backend.services.errors import PARSE_ERRORS, UPSTREAM_ERRORS
 from backend.services.telemetry import log_telemetry
 
 
@@ -37,7 +38,7 @@ def _format_numbered_sentences(text: str) -> str:
         return clean
     parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+|\s*;\s*|\n+", clean) if p.strip()]
     if len(parts) <= 1:
-        # Fallback for unpunctuated STT blobs: break softly on Hinglish pivot words
+    # For unpunctuated STT blobs: break softly on Hinglish pivot words
         parts = [p.strip() for p in re.split(r"\b(?=(?:actually|wait|waise|aur\s+haan|also|baad\s+mein|chalo|okay\s+then|accha\s+suno)\b)", clean, flags=re.IGNORECASE) if p.strip()]
     if len(parts) <= 1:
         return clean
@@ -133,7 +134,7 @@ def extract_commitments(
 
     try:
         _now_dt = datetime.fromisoformat(now_ist_iso)
-    except Exception:
+    except PARSE_ERRORS:
         _now_dt = datetime.now()
     today_str = _now_dt.strftime("%Y-%m-%d")
     tmrw_str = (_now_dt + timedelta(days=1)).strftime("%Y-%m-%d")
@@ -188,7 +189,7 @@ def extract_commitments(
             "addressed_to_pakka": bool(parsed.get("addressed_to_pakka", False)),
             "clarification_question": clarification_q,
         }
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "extract_commitments", latency, "error", str(exc))
         return {
@@ -239,7 +240,7 @@ def force_extract_commitments(
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "force_extract_safety_net", latency, "ok", f"{len(items)} items")
         return items
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "force_extract_safety_net", int((time.perf_counter() - t0) * 1000), "error", str(exc))
         return []
 
@@ -298,18 +299,18 @@ def generate_debrief_script(
         parsed = _parse_json_safely(resp.choices[0].message.content or "{}")
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_105b", settings.sarvam_llm_model, "generate_debrief", latency, "ok", language_code)
-        md = parsed.get("summary_markdown") or _fallback_debrief_md(stats, outbound, inbound, needs_time)
+        md = parsed.get("summary_markdown") or _format_debrief_md(stats, outbound, inbound, needs_time)
         script = parsed.get("spoken_script") or (
             f"Aaj {stats['locked']} pakka tasks lock hue, {stats['inbound']} promises dusron se due hain, "
             f"aur {stats['fillers_blocked']} polite fillers filter ho gaye."
             + (f" Kal ke {len(needs_time)} tasks ko time slot chahiye." if needs_time else "")
         )
         return {"summary_markdown": md, "spoken_script": script[:450]}
-    except Exception as exc:
+    except UPSTREAM_ERRORS as exc:
         latency = int((time.perf_counter() - t0) * 1000)
-        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "generate_debrief", latency, "fallback", str(exc))
+        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "generate_debrief", latency, "degraded", str(exc))
         return {
-            "summary_markdown": _fallback_debrief_md(stats, outbound, inbound, needs_time),
+            "summary_markdown": _format_debrief_md(stats, outbound, inbound, needs_time),
             "spoken_script": (
                 f"Tonight's Pakka debrief: {stats['locked']} commitments locked, {stats['inbound']} owed to you, "
                 f"{stats['fillers_blocked']} polite fillers filtered, and {stats['collisions']} collisions flagged."
@@ -318,7 +319,7 @@ def generate_debrief_script(
         }
 
 
-def _fallback_debrief_md(
+def _format_debrief_md(
     stats: Dict[str, int],
     outbound: List[Dict[str, Any]],
     inbound: List[Dict[str, Any]],

@@ -155,7 +155,7 @@ def handle_mcp_request(db: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
                     "isError": False,
                 },
             }
-        except Exception as exc:
+        except (ValueError, KeyError, TypeError) as exc:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,

@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict, List
 
 from backend.config import get_sarvam_client, settings
+from backend.services.errors import UPSTREAM_ERRORS
 from backend.services.telemetry import log_telemetry
 
 # 10 Indian languages + English
@@ -89,7 +90,7 @@ def translate_text(
             settings.sarvam_mayura_model,
             f"translate->{target}",
             latency,
-            "ok" if check["integrity_ok"] else "fallback",
+            "ok" if check["integrity_ok"] else "degraded",
             translated[:80],
         )
         return {
@@ -98,8 +99,8 @@ def translate_text(
             "model": settings.sarvam_mayura_model,
             **check,
         }
-    except Exception as exc:
-        log_telemetry("mayura", settings.sarvam_mayura_model, f"translate->{target}", int((time.perf_counter() - t0) * 1000), "fallback", str(exc))
+    except UPSTREAM_ERRORS as exc:
+        log_telemetry("mayura", settings.sarvam_mayura_model, f"translate->{target}", int((time.perf_counter() - t0) * 1000), "degraded", str(exc))
         t1 = time.perf_counter()
         try:
             resp = client.text.translate(
@@ -118,7 +119,7 @@ def translate_text(
                 "model": "sarvam-translate:v1",
                 **check,
             }
-        except Exception as exc2:
+        except UPSTREAM_ERRORS as exc2:
             log_telemetry("mayura", "sarvam-translate:v1", f"translate->{target}", int((time.perf_counter() - t1) * 1000), "error", str(exc2))
             return {
                 "translated_text": clean,

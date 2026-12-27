@@ -5,6 +5,7 @@ import time
 from typing import Dict, Any
 
 from backend.config import get_sarvam_client, settings
+from backend.services.errors import BUFFER_ERRORS, UPSTREAM_ERRORS
 from backend.services.telemetry import log_telemetry
 
 
@@ -76,7 +77,7 @@ def transcribe_ephemeral(
                     "bytes_saved": 0,
                     "latency_ms": latency,
                 }
-            except Exception as exc:
+            except UPSTREAM_ERRORS as exc:
                 latency = int((time.perf_counter() - t0) * 1000)
                 log_telemetry("saaras", settings.sarvam_saaras_model, "transcribe", latency, "error", str(exc))
                 raise
@@ -102,9 +103,9 @@ def transcribe_ephemeral(
                     "bytes_saved": 0,
                     "latency_ms": latency,
                 }
-            except Exception as exc:
-                # Fallback to Saaras v4 if Dictate rejects format/codec
-                log_telemetry("dictate", settings.sarvam_dictate_model, "transcribe", int((time.perf_counter() - t0) * 1000), "fallback", str(exc))
+            except UPSTREAM_ERRORS as exc:
+                # Route to Saaras v4 if Dictate rejects format/codec
+                log_telemetry("dictate", settings.sarvam_dictate_model, "transcribe", int((time.perf_counter() - t0) * 1000), "degraded", str(exc))
                 buf.seek(0)
                 t1 = time.perf_counter()
                 resp = client.speech_to_text.transcribe(
@@ -115,7 +116,7 @@ def transcribe_ephemeral(
                 )
                 text = _extract_transcript(resp)
                 latency = int((time.perf_counter() - t1) * 1000)
-                log_telemetry("saaras", settings.sarvam_saaras_model, "fallback_transcribe", latency, "ok", text[:80])
+                log_telemetry("saaras", settings.sarvam_saaras_model, "retry_transcribe", latency, "ok", text[:80])
                 return {
                     "transcript": text,
                     "stt_engine": "saaras",
@@ -133,11 +134,11 @@ def transcribe_ephemeral(
                 buf.write(b"\x00" * length)
             buf.seek(0)
             buf.truncate(0)
-        except Exception:
+        except BUFFER_ERRORS:
             pass
         try:
             buf.close()
-        except Exception:
+        except BUFFER_ERRORS:
             pass
         del buf
         audio_purged = True
