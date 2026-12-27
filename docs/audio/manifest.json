@@ -1,0 +1,44 @@
+[
+  {
+    "file": "01-hindi-stressed-empathy.mp3",
+    "lang": "hi-IN",
+    "bytes": 88607,
+    "text": "जी, कल आपका interview है इसलिए तनाव स्वाभाविक है। मैंने prep brief तैयार कर दिया है, चिंता मत कीजिए।",
+    "engine": "bulbul:v3"
+  },
+  {
+    "file": "02-hinglish-3h-range.mp3",
+    "lang": "hi-IN",
+    "bytes": 118700,
+    "text": "Ji, aapki kal 11 AM se 2 PM tak ki shopping block schedule kar di hai — 12:30 PM Dentist se overlap dikh raha hai.",
+    "engine": "bulbul:v3"
+  },
+  {
+    "file": "03-tamil-mirror-bill.mp3",
+    "lang": "ta-IN",
+    "bytes": 89443,
+    "text": "சரி, நாளை காலை 10 மணிக்கு மின்சார கட்டணம் செலுத்தும் நினைவூட்டல் சேர்க்கப்பட்டுள்ளது.",
+    "engine": "bulbul:v3"
+  },
+  {
+    "file": "04-telugu-mirror-bill.mp3",
+    "lang": "te-IN",
+    "bytes": 74814,
+    "text": "సరే, రేపు ఉదయం 10 గంటలకు కరెంట్ బిల్లు కట్టే రిమైండర్ సేవ్ చేయబడింది.",
+    "engine": "bulbul:v3"
+  },
+  {
+    "file": "05-no-delay-circuit-breaker.mp3",
+    "lang": "hi-IN",
+    "bytes": 91951,
+    "text": "Kripya electricity bill ko delay mat kijiye — bas 2 minute mein pehla step complete karte hain.",
+    "engine": "bulbul:v3"
+  },
+  {
+    "file": "06-excuses-mirror-debrief.mp3",
+    "lang": "en-IN",
+    "bytes": 111595,
+    "text": "Tonight's Excuses Mirror: you deferred tasks twice saying mood nahi hai. Try picking just your top 3 promises tomorrow morning.",
+    "engine": "bulbul:v3"
+  }
+]
