@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Commitment } from '../types'
 import { playBase64Audio } from '../utils/audio'
+import { MochiAvatar } from './MochiAvatar'
 
 interface Props {
   commitment: Commitment
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdated }: Props) {
+  const [mode, setMode] = useState<'sprint60' | 'bodydouble5m'>('sprint60')
   const [secondsLeft, setSecondsLeft] = useState(60)
   const [openingLine, setOpeningLine] = useState('Starting a quick 60-second focus nudge…')
   const [audioB64, setAudioB64] = useState<string | null>(null)
@@ -20,6 +22,11 @@ export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdat
   const [userDraft, setUserDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [unlocked, setUnlocked] = useState(false)
+
+  function switchMode(next: 'sprint60' | 'bodydouble5m') {
+    setMode(next)
+    setSecondsLeft(next === 'sprint60' ? 60 : 300)
+  }
 
   useEffect(() => {
     let active = true
@@ -46,6 +53,21 @@ export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdat
     return () => clearInterval(timer)
   }, [])
 
+  // Soft Body-Doubling check-ins at 2 min and 4 min elapsed
+  useEffect(() => {
+    if (mode !== 'bodydouble5m') return
+    if (secondsLeft === 180 || secondsLeft === 60) {
+      const elapsed = 300 - secondsLeft
+      api
+        .bodyDoubleCheckin(commitment.id, elapsed, userDraft, languageCode)
+        .then((res) => {
+          setReplyText(res.reply_text)
+          if (res.audio_base64) playBase64Audio(res.audio_base64, res.audio_format || 'mp3')
+        })
+        .catch(() => {})
+    }
+  }, [mode, secondsLeft, commitment.id, languageCode, userDraft])
+
   async function handleSend(markUnlocked: boolean) {
     if (!userDraft.trim()) return
     setSending(true)
@@ -69,11 +91,11 @@ export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdat
         <div className="flex items-center justify-between bg-rose-50 px-5 py-4">
           <div className="flex items-center gap-2 text-sm font-bold text-rose-700">
             <Zap className="h-4 w-4 fill-current" />
-            <span>60-Second Reset</span>
+            <span>{mode === 'sprint60' ? '60-Second Reset' : '5-Min Body-Double'}</span>
           </div>
           <div className="flex items-center gap-2.5">
             <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-sm font-bold tabular-nums text-rose-600 shadow-sm">
-              00:{String(secondsLeft).padStart(2, '0')}
+              {String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:{String(secondsLeft % 60).padStart(2, '0')}
             </span>
             <button onClick={onClose} className="rounded-full p-1 text-rose-400 hover:bg-rose-100 hover:text-rose-700">
               <X className="h-4 w-4" />
@@ -82,11 +104,38 @@ export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdat
         </div>
 
         <div className="space-y-4 p-5">
-          <div>
-            <p className="text-xs font-medium text-[#71717A]">
-              You put this off {commitment.deferral_count} times — let’s just start it together.
-            </p>
-            <h2 className="mt-1 text-lg font-bold text-[#18181B]">{commitment.title}</h2>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => switchMode('sprint60')}
+              className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                mode === 'sprint60' ? 'bg-rose-600 text-white' : 'border border-[#EAE7E1] bg-white text-[#52525B]'
+              }`}
+            >
+              60s Reset
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('bodydouble5m')}
+              className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                mode === 'bodydouble5m' ? 'bg-rose-600 text-white' : 'border border-[#EAE7E1] bg-white text-[#52525B]'
+              }`}
+            >
+              5m Body-Double (check-in every 2m)
+            </button>
+          </div>
+
+          <div className="flex items-center gap-3.5">
+            <MochiAvatar
+              mood={unlocked ? 'proof' : sending ? 'listen' : replyText ? 'talk' : 'nodelay'}
+              size={76}
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-[#71717A]">
+                You put this off {commitment.deferral_count} times — let’s just start it together.
+              </p>
+              <h2 className="mt-0.5 text-lg font-bold leading-snug text-[#18181B]">{commitment.title}</h2>
+            </div>
           </div>
 
           <div className="flex items-start justify-between gap-3 rounded-2xl bg-[#FAF9F6] p-4">

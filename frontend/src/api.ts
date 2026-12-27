@@ -2,17 +2,23 @@ import type {
   AssistantReply,
   BenchmarkResult,
   Commitment,
+  ContactItem,
   CoworkRunResult,
   DebriefResponse,
   EmailScanResult,
   EmailStatus,
+  ExcusesMirrorResponse,
+  GapSuggestionResponse,
+  IfThenRuleItem,
   IngestResponse,
   LanguageInfo,
   LedgerResponse,
+  MorningTriageResponse,
   NoteItem,
   RaceResult,
   ResearchPack,
   TelemetrySummary,
+  TrustMemoryResponse,
 } from './types'
 
 export const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
@@ -87,9 +93,39 @@ export const api = {
       '/api/session/info',
     ),
   resetSession: () => req<{ session_id: string; deleted: Record<string, number> }>('/api/session/reset', { method: 'POST' }),
+  devClock: () =>
+    req<{ session_id: string; simulated: boolean; offset_seconds: number; effective_ist: string; real_ist: string }>(
+      '/api/dev/clock',
+    ),
+  setDevClock: (payload: { target_iso?: string; offset_minutes?: number }) =>
+    req<{
+      session_id: string
+      simulated: boolean
+      offset_seconds: number
+      effective_ist: string
+      real_ist: string
+      reminders_fired: Array<{ commitment: Commitment; minutes_until_due: number }>
+    }>('/api/dev/clock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  resetDevClock: () =>
+    req<{ session_id: string; simulated: boolean; offset_seconds: number; effective_ist: string; real_ist: string }>(
+      '/api/dev/clock/reset',
+      { method: 'POST' },
+    ),
   languages: () => req<{ languages: LanguageInfo[]; default: string }>('/api/languages'),
   notes: () => req<{ notes: NoteItem[] }>('/api/notes'),
   deleteNote: (id: string) => req<{ deleted: boolean; id: string }>(`/api/notes/${id}`, { method: 'DELETE' }),
+  listContacts: () => req<{ contacts: ContactItem[] }>('/api/contacts'),
+  saveContact: (payload: { name: string; phone?: string; email?: string; relation?: string; aliases?: string }) =>
+    req<ContactItem>('/api/contacts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deleteContact: (id: string) => req<{ deleted: boolean; id: string }>(`/api/contacts/${id}`, { method: 'DELETE' }),
   ledger: () => req<LedgerResponse>('/api/ledger'),
   telemetry: () => req<TelemetrySummary>('/api/telemetry'),
 
@@ -277,4 +313,85 @@ export const api = {
     ),
 
   latestBenchmark: () => req<BenchmarkResult | { status: string }>('/api/benchmark/latest'),
+
+  trustMemory: () => req<TrustMemoryResponse>('/api/trust-memory'),
+  excusesMirror: () => req<ExcusesMirrorResponse>('/api/excuses-mirror'),
+
+  verifyProof: (id: string, file: File, language_code = 'en-IN') => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('language_code', language_code)
+    return req<{
+      verified: boolean
+      confidence: number
+      verdict: string
+      summary: string
+      document_chars: number
+      commitment: Commitment
+    }>(`/api/commitments/${id}/verify-proof`, { method: 'POST', body: fd })
+  },
+
+  generateVoiceNote: (id: string, target_language_code: string) =>
+    req<{
+      commitment_id: string
+      target_language_code: string
+      source_text: string
+      translated_text: string
+      integrity_ok: boolean
+      warnings: string[]
+      audio_base64: string | null
+      audio_format: string
+      filename: string
+    }>(`/api/commitments/${id}/voice-note`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_language_code }),
+    }),
+
+  accountabilityPing: (id: string, friend_name: string, language_code = 'en-IN') =>
+    req<{
+      friend_name: string
+      message: string
+      localized_message: string | null
+      whatsapp_url: string
+      commitment: Commitment
+    }>(`/api/commitments/${id}/accountability-ping`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ friend_name, language_code }),
+    }),
+
+  morningTriage: (cap = 3) => req<MorningTriageResponse>(`/api/triage/morning?cap=${cap}`),
+  applyMorningTriage: (keep_ids: string[], overflow_mode: 'tomorrow' | 'parking_lot') =>
+    req<{ kept_count: number; moved_count: number; overflow_mode: string }>('/api/triage/apply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keep_ids, overflow_mode }),
+    }),
+
+  listTriggers: () => req<{ rules: IfThenRuleItem[] }>('/api/triggers'),
+  createTrigger: (payload: { trigger_phrase: string; trigger_type: string; action_text: string; counterparty?: string }) =>
+    req<IfThenRuleItem>('/api/triggers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deleteTrigger: (id: string) => req<{ deleted: boolean; id: string }>(`/api/triggers/${id}`, { method: 'DELETE' }),
+  fireTrigger: (id: string) =>
+    req<{ fired: boolean; rule_id: string; trigger_phrase: string; action_text: string; whatsapp_url: string }>(
+      `/api/triggers/${id}/fire`,
+      { method: 'POST' },
+    ),
+
+  gapsNow: () => req<GapSuggestionResponse>('/api/gaps/now'),
+
+  bodyDoubleCheckin: (id: string, elapsed_seconds: number, progress_note: string, language_code: string) =>
+    req<{ reply_text: string; elapsed_seconds: number; audio_base64: string | null; audio_format: string }>(
+      `/api/body-double/${id}/checkin`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ elapsed_seconds, progress_note, language_code }),
+      },
+    ),
 }

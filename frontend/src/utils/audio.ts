@@ -75,6 +75,33 @@ function writeString(view: DataView, offset: number, str: string) {
 let activeAudio: HTMLAudioElement | null = null
 let lastSignature = ''
 let lastPlayedAt = 0
+let audioUnlocked = false
+
+/**
+ * Unlock HTML5 Audio playback inside a direct user gesture (mic click / send click)
+ * so subsequent async Bulbul TTS replies are never silently blocked by browser autoplay policy.
+ */
+export function unlockAudio(): void {
+  if (audioUnlocked || typeof Audio === 'undefined') return
+  try {
+    // 1-sample silent WAV data URI
+    const silent = new Audio(
+      'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA',
+    )
+    silent.volume = 0.01
+    silent
+      .play()
+      .then(() => {
+        silent.pause()
+        audioUnlocked = true
+      })
+      .catch(() => {
+        // Browser may still require another gesture
+      })
+  } catch {
+    // ignore
+  }
+}
 
 export function isAudioPlaying(): boolean {
   if (activeAudio && !activeAudio.paused && !activeAudio.ended) {
@@ -104,7 +131,7 @@ export function stopActiveAudio(): void {
 export function playBase64Audio(
   base64: string,
   format = 'wav',
-  options?: { force?: boolean },
+  options?: { force?: boolean; onBlocked?: () => void },
 ): HTMLAudioElement | null {
   if (!base64) return null
 
@@ -142,8 +169,11 @@ export function playBase64Audio(
   audio.addEventListener('ended', cleanup, { once: true })
   audio.addEventListener('error', cleanup, { once: true })
 
-  audio.play().catch(() => {
+  audio.play().catch((err) => {
     cleanup()
+    if (err && (err.name === 'NotAllowedError' || String(err).includes('play()'))) {
+      options?.onBlocked?.()
+    }
   })
   return audio
 }

@@ -29,6 +29,7 @@ interface Props {
   onVerify: (c: Commitment) => void
   onResolveConflict?: (id: string) => Promise<void>
   resolvingId?: string | null
+  nowDate?: Date
 }
 
 const START_HOUR = 7 // 7:00 AM IST
@@ -164,19 +165,16 @@ export function CalendarView({
   onVerify,
   onResolveConflict,
   resolvingId = null,
+  nowDate,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
-  const todayKey = useMemo(() => getISTDateKey(new Date()), [])
-  const [nowMin, setNowMin] = useState(() => getISTMinutesFromMidnight(new Date()))
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMin(getISTMinutesFromMidnight(new Date())), 60000)
-    return () => window.clearInterval(id)
-  }, [])
+  const effectiveNowMs = nowDate ? nowDate.getTime() : Date.now()
+  const todayKey = useMemo(() => getISTDateKey(new Date(effectiveNowMs)), [Math.floor(effectiveNowMs / 60000)]) // eslint-disable-line react-hooks/exhaustive-deps
+  const nowMin = useMemo(() => getISTMinutesFromMidnight(new Date(effectiveNowMs)), [Math.floor(effectiveNowMs / 15000)]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const days = useMemo(() => {
     const out: Array<{ key: string; weekday: string; dayNum: string; fullLabel: string }> = []
-    const base = new Date()
+    const base = new Date(effectiveNowMs)
     for (let i = 0; i < 7; i++) {
       const d = new Date(base.getTime() + i * 86400000)
       const key = getISTDateKey(d)
@@ -196,7 +194,7 @@ export function CalendarView({
       out.push({ key, weekday, dayNum, fullLabel })
     }
     return out
-  }, [])
+  }, [todayKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Group events into timed grid buckets per day + all-day/anytime bucket
   const grouped = useMemo(() => {
@@ -258,6 +256,10 @@ export function CalendarView({
   const [inspectId, setInspectId] = useState<string | null>(null)
   const [translateLang, setTranslateLang] = useState(selectedLang)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+
+  useEffect(() => {
+    setSelectedDay(null)
+  }, [todayKey])
 
   const activeDayKey = selectedDay ?? firstPopulatedDay
   const activeDayObj = days.find((d) => d.key === activeDayKey) || days[0]
@@ -399,6 +401,55 @@ export function CalendarView({
             </div>
           </div>
         )}
+
+        {/* Time-of-Day Categories (Morning / Subah · Afternoon / Dopahar · Evening / Shaam · Night / Raat) */}
+        {events.length > 0 && (() => {
+          const buckets: Array<{
+            key: string
+            label: string
+            range: string
+            tone: string
+            items: PositionedEvent[]
+          }> = [
+            { key: 'morning', label: 'Morning · Subah', range: '5 AM–12 PM', tone: 'bg-amber-50 border-amber-200 text-amber-950', items: [] },
+            { key: 'afternoon', label: 'Afternoon · Dopahar', range: '12–5 PM', tone: 'bg-sky-50 border-sky-200 text-sky-950', items: [] },
+            { key: 'evening', label: 'Evening · Shaam', range: '5–8 PM', tone: 'bg-orange-50 border-orange-200 text-orange-950', items: [] },
+            { key: 'night', label: 'Night · Raat', range: '8 PM+', tone: 'bg-indigo-50 border-indigo-200 text-indigo-950', items: [] },
+          ]
+          for (const ev of events) {
+            const h = Math.floor(ev.startMin / 60)
+            if (h < 12) buckets[0].items.push(ev)
+            else if (h < 17) buckets[1].items.push(ev)
+            else if (h < 20) buckets[2].items.push(ev)
+            else buckets[3].items.push(ev)
+          }
+          const populated = buckets.filter((b) => b.items.length > 0)
+          if (populated.length === 0) return null
+          return (
+            <div className="grid grid-cols-1 gap-2 border-b border-[#EAE7E1] bg-[#FAF9F6]/60 px-3 py-2.5 sm:grid-cols-2">
+              {populated.map((b) => (
+                <div key={b.key} className={`rounded-2xl border px-3 py-2 ${b.tone}`}>
+                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider opacity-80">
+                    <span>{b.label}</span>
+                    <span>{b.range}</span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {b.items.map((ev) => (
+                      <button
+                        key={ev.commitment.id}
+                        type="button"
+                        onClick={() => setInspectId(ev.commitment.id)}
+                        className="rounded-lg bg-white/90 px-2 py-1 text-left text-[11px] font-semibold text-[#18181B] shadow-sm transition hover:bg-white active:scale-95"
+                      >
+                        <span className="truncate">{ev.commitment.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        })()}
 
         {/* Scrollable Hourly Grid */}
         <div ref={scrollRef} className="relative max-h-[540px] overflow-y-auto px-2 py-3 sm:px-3">

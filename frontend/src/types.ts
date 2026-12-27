@@ -34,6 +34,12 @@ export interface Commitment {
   sincerity_prob: number
   deferral_count: number
   deferral_risk_prob: number
+  deferral_history?: Array<{ reason: string; timestamp_ist: string; category: string }>
+  proof_summary?: string | null
+  proof_verified?: boolean
+  accountability_friend?: string | null
+  completed_at?: string | null
+  protected_no_delay?: boolean
   collision_with_id?: string | null
   cowork_draft_text?: string | null
   cowork_draft_localized?: string | null
@@ -97,9 +103,30 @@ export interface EmailScanResult {
   }>
 }
 
+export interface AssistantAction {
+  type: 'call' | 'whatsapp' | 'email' | 'link'
+  label: string
+  url: string
+  meta?: string
+}
+
+export interface ContactItem {
+  id: string
+  name: string
+  aliases: string
+  phone: string
+  email: string
+  relation: string
+  created_at: string
+}
+
 export interface AssistantReply {
   question: string
   answer: string
+  intent?: string
+  actions?: AssistantAction[]
+  missing_contact?: { name: string; relation: string } | null
+  saved_note?: NoteItem | null
   today_free_slots: FreeSlot[]
   tomorrow_free_slots: FreeSlot[]
   audio_base64: string | null
@@ -116,7 +143,9 @@ export interface NoteItem {
 }
 
 export interface IngestResponse {
-  utterance: Utterance
+  ignored?: boolean
+  reason?: string
+  utterance: Utterance | null
   commitments: Commitment[]
   notes?: NoteItem[]
   audio_purged: boolean
@@ -222,6 +251,66 @@ export interface CoworkRunResult {
   latency_ms: number
   status: string
   note?: string
+}
+
+export interface TrustCounterparty {
+  counterparty: string
+  direction: string
+  total: number
+  completed: number
+  overdue: number
+  deferrals: number
+  score: number
+  buffer_tip: string
+}
+
+export interface TrustMemoryResponse {
+  self_promise_score: number
+  self_total: number
+  self_completed: number
+  self_deferred: number
+  self_tip: string
+  categories: Array<{ category: string; total: number; completed: number; deferred: number }>
+  time_slots: Array<{ slot: string; total: number; completed: number; deferred: number; slip_rate_pct: number }>
+  counterparties: TrustCounterparty[]
+  private_note: string
+}
+
+export interface ExcusesMirrorResponse {
+  total_excuses: number
+  top_category: string | null
+  mirror_line: string
+  patterns: Array<{ pattern: string; label: string; count: number; counter_move: string }>
+  top_phrases: Array<{ phrase: string; count: number }>
+  recent: Array<{ task: string; reason: string; pattern: string; category: string; timestamp_ist: string }>
+}
+
+export interface MorningTriageResponse {
+  date_ist: string
+  cap: number
+  today_count: number
+  needs_triage: boolean
+  protected_ids: string[]
+  suggested_keep_ids: string[]
+  items: Commitment[]
+}
+
+export interface IfThenRuleItem {
+  id: string
+  trigger_phrase: string
+  trigger_type: 'context' | 'salary' | 'gap' | 'routine'
+  action_text: string
+  counterparty?: string | null
+  active: boolean
+  last_triggered_at?: string | null
+  created_at: string
+}
+
+export interface GapSuggestionResponse {
+  in_gap_now: boolean
+  free_minutes: number
+  gap_label: string
+  suggestion: Commitment | null
 }
 
 export type MicState = 'OFF' | 'LISTENING_SILENCE' | 'SPEECH_ACTIVE' | 'MUTED' | 'FLUSHING'

@@ -1,7 +1,14 @@
-import { Calendar, CheckCircle2, Sparkles, Play } from 'lucide-react'
+import { Calendar, CheckCircle2, Clock, Play, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
+import { useState } from 'react'
 import type { LanguageInfo } from '../types'
 
 export type WorkspaceTab = 'live' | 'calendar' | 'stack'
+
+export interface DevClockState {
+  simulated: boolean
+  effective_ist: string
+  real_ist: string
+}
 
 interface Props {
   activeTab: WorkspaceTab
@@ -16,6 +23,46 @@ interface Props {
   activeProducts: number
   totalProducts: number
   wsConnected: boolean
+  onClearAll?: () => void
+  devClock?: DevClockState | null
+  nowDate?: Date
+  onSetClock?: (payload: { target_iso?: string; offset_minutes?: number }) => Promise<void>
+  onResetClock?: () => Promise<void>
+}
+
+function fmtShortIst(input?: string | Date): string {
+  if (!input) return 'IST'
+  const dt = input instanceof Date ? input : new Date(input)
+  if (Number.isNaN(dt.getTime())) return 'IST'
+  return dt.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  })
+}
+
+function fmtFullIst(input?: string | Date): string {
+  if (!input) return 'IST'
+  const dt = input instanceof Date ? input : new Date(input)
+  if (Number.isNaN(dt.getTime())) return 'IST'
+  const day = dt.toLocaleDateString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  })
+  return `${day} · ${fmtShortIst(dt)} IST`
+}
+
+function todayPresetIso(dayOffset: number, hh: number, mm: number): string {
+  const now = new Date()
+  const istNow = new Date(now.getTime() + (now.getTimezoneOffset() + 330) * 60000)
+  istNow.setDate(istNow.getDate() + dayOffset)
+  const y = istNow.getFullYear()
+  const m = String(istNow.getMonth() + 1).padStart(2, '0')
+  const d = String(istNow.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00+05:30`
 }
 
 export function TopControlBar({
@@ -31,7 +78,37 @@ export function TopControlBar({
   activeProducts,
   totalProducts,
   wsConnected,
+  onClearAll,
+  devClock,
+  nowDate,
+  onSetClock,
+  onResetClock,
 }: Props) {
+  const effectiveNow = nowDate || (devClock?.effective_ist ? new Date(devClock.effective_ist) : new Date())
+  const [clockOpen, setClockOpen] = useState(false)
+  const [customTime, setCustomTime] = useState(() => todayPresetIso(0, 21, 0).slice(0, 16))
+  const [clockBusy, setClockBusy] = useState(false)
+
+  async function applyClock(payload: { target_iso?: string; offset_minutes?: number }) {
+    if (!onSetClock) return
+    setClockBusy(true)
+    try {
+      await onSetClock(payload)
+    } finally {
+      setClockBusy(false)
+    }
+  }
+
+  async function syncReal() {
+    if (!onResetClock) return
+    setClockBusy(true)
+    try {
+      await onResetClock()
+    } finally {
+      setClockBusy(false)
+    }
+  }
+
   const navItems: Array<{ key: WorkspaceTab; label: string; icon: React.ReactNode; badge?: string | number; alert?: boolean }> = [
     { key: 'live', label: 'Today', icon: <CheckCircle2 className="h-4 w-4" /> },
     {
@@ -53,7 +130,7 @@ export function TopControlBar({
     <>
       {/* Clean Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-[#EAE7E1]/80 bg-[#FAF9F6]/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
           {/* Brand */}
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#18181B] text-sm font-bold text-white shadow-sm">
@@ -105,8 +182,42 @@ export function TopControlBar({
             })}
           </nav>
 
-          {/* Right: Language + Demo Replay */}
-          <div className="flex items-center gap-2">
+          {/* Right: Clock (Test) + Clear + Language + Demo */}
+          <div className="relative flex items-center gap-1.5">
+            {onSetClock && (
+              <button
+                type="button"
+                onClick={() => setClockOpen((v) => !v)}
+                className={`flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold shadow-sm transition active:scale-95 ${
+                  devClock?.simulated
+                    ? 'border-amber-300 bg-amber-100 text-amber-900'
+                    : 'border-[#EAE7E1] bg-white text-[#52525B] hover:border-zinc-300 hover:text-[#18181B]'
+                }`}
+                title="Test clock — jump time to preview reminders & 9 PM debrief"
+              >
+                <Clock className="h-3.5 w-3.5" />
+                <span className={devClock?.simulated ? 'inline tabular-nums' : 'hidden sm:inline'}>
+                  {devClock?.simulated ? `${fmtShortIst(effectiveNow)}*` : 'Clock'}
+                </span>
+              </button>
+            )}
+
+            {onClearAll && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm('Clear all events, notes, and logs in this browser session?')) {
+                    onClearAll()
+                  }
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#EAE7E1] bg-white text-[#71717A] shadow-sm transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 active:scale-95"
+                title="Clear all events in this session"
+                aria-label="Clear all events"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+
             <select
               value={selectedLang}
               onChange={(e) => onSelectLang(e.target.value)}
@@ -129,8 +240,144 @@ export function TopControlBar({
               <Play className="h-3 w-3 fill-current" />
               <span>{isReplaying ? 'Running…' : 'Demo'}</span>
             </button>
+
+            {/* Test Clock Popover */}
+            {clockOpen && (
+              <div className="absolute right-0 top-11 z-50 w-72 rounded-2xl border border-[#EAE7E1] bg-white p-3.5 shadow-2xl">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#18181B]">Test Clock (IST)</span>
+                  <button
+                    type="button"
+                    onClick={() => setClockOpen(false)}
+                    className="rounded-full p-1 text-[#A1A1AA] hover:bg-zinc-100 hover:text-[#18181B]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-[#71717A]">
+                  {devClock?.simulated
+                    ? `Simulated: ${fmtFullIst(effectiveNow)}`
+                    : `Live real time: ${fmtFullIst(effectiveNow)}`}
+                </p>
+
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={clockBusy}
+                    onClick={() => applyClock({ offset_minutes: 15 })}
+                    className="rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-2.5 py-1 text-[11px] font-semibold hover:bg-zinc-100 disabled:opacity-40"
+                  >
+                    +15 min
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clockBusy}
+                    onClick={() => applyClock({ offset_minutes: 60 })}
+                    className="rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-2.5 py-1 text-[11px] font-semibold hover:bg-zinc-100 disabled:opacity-40"
+                  >
+                    +1 hr
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clockBusy}
+                    onClick={() => applyClock({ target_iso: todayPresetIso(0, 17, 45) })}
+                    className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40"
+                  >
+                    5:45 PM (T-15)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clockBusy}
+                    onClick={() => applyClock({ target_iso: todayPresetIso(0, 21, 0) })}
+                    className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-40"
+                  >
+                    9:00 PM Debrief
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clockBusy}
+                    onClick={() => applyClock({ target_iso: todayPresetIso(1, 9, 45) })}
+                    className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-40"
+                  >
+                    Tmrw 9:45 AM
+                  </button>
+                </div>
+
+                <div className="mt-3 flex items-center gap-1.5">
+                  <input
+                    type="datetime-local"
+                    value={customTime}
+                    onChange={(e) => setCustomTime(e.target.value)}
+                    className="min-w-0 flex-1 rounded-lg border border-[#EAE7E1] bg-[#FAF9F6] px-2 py-1.5 text-[11px] outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={clockBusy || !customTime}
+                    onClick={() => applyClock({ target_iso: `${customTime}:00+05:30` })}
+                    className="rounded-lg bg-[#18181B] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-zinc-800 disabled:opacity-40"
+                  >
+                    Set
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={clockBusy}
+                  onClick={syncReal}
+                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#EAE7E1] bg-white py-1.5 text-[11px] font-semibold text-[#18181B] transition hover:bg-emerald-50 hover:text-emerald-800 disabled:opacity-40"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Sync to Real Time
+                </button>
+              </div>
+            )}
           </div>
         </div>
+
+        {/* Always-visible banner while virtual clock is active */}
+        {devClock?.simulated && (
+          <div className="border-t border-amber-200/80 bg-amber-50/95 px-4 py-1.5 text-[11px] text-amber-950">
+            <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold">
+                <Clock className="h-3 w-3 text-amber-700" />
+                Simulated: {fmtFullIst(effectiveNow)}
+              </span>
+              <div className="flex items-center gap-1.5">
+                {onSetClock && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={clockBusy}
+                      onClick={() => applyClock({ offset_minutes: 15 })}
+                      className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-amber-900 ring-1 ring-amber-200 hover:bg-white"
+                    >
+                      +15m
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clockBusy}
+                      onClick={() => applyClock({ offset_minutes: 60 })}
+                      className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-amber-900 ring-1 ring-amber-200 hover:bg-white"
+                    >
+                      +1h
+                    </button>
+                  </>
+                )}
+                {onResetClock && (
+                  <button
+                    type="button"
+                    disabled={clockBusy}
+                    onClick={syncReal}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-900 px-2.5 py-0.5 text-[10px] font-semibold text-white hover:bg-amber-800"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    Sync Real Time
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Mobile Bottom Navigation Bar */}

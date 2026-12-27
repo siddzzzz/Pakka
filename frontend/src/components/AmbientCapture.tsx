@@ -1,6 +1,7 @@
-import { ArrowUp, Download, ExternalLink, Loader2, Mic, Paperclip, Pause, Play, ShieldCheck, Square, Volume2, Wallet, X } from 'lucide-react'
+import { ArrowUp, Calendar, Download, ExternalLink, Loader2, Maximize2, MessageCircle, Mic, Minimize2, Paperclip, Pause, Phone, Play, ShieldCheck, Square, UserPlus, Volume2, Wallet, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { AssistantReply, MicState } from '../types'
+import { MochiAvatar, type MochiMood } from './MochiAvatar'
 
 interface Props {
   micState: MicState
@@ -15,13 +16,20 @@ interface Props {
   assistantReply?: AssistantReply | null
   onDismissReply?: () => void
   onSpeakReply?: (question: string) => void
+  onContactSaved?: (name: string, phone: string) => Promise<void>
+  mochiMood?: MochiMood
+  mochiMessage?: string
+  collisionCount?: number
+  onOpenCalendar?: () => void
 }
 
 const QUICK_CHIPS = [
+  { label: 'Call Mamma', text: 'Call Mamma' },
+  { label: 'Movie timings', text: 'Find movie timings for Interstellar today' },
+  { label: 'Next task?', text: 'Next मेरा क्या काम है?' },
+  { label: 'Evening?', text: 'Shaam ko kya kaam hai?' },
   { label: 'Polite filler', text: 'Haan yaar pakka, kabhi milte hain jaldi.' },
-  { label: 'Mid-chat promise', text: 'Match mast tha yaar, waise kal subah 10 baje electricity bill Rs 2450 bharna hai, dinner mein kya khayein?' },
-  { label: 'Overlap test', text: 'Kal subah 10 baje dentist appointment bhi hai.' },
-  { label: 'Free time?', text: 'Kal mera kaunsa time free hai?' },
+  { label: 'Save note', text: 'Note down gate code is 4419' },
   { label: 'Interview prep', text: 'Prepare an interview prep doc for my Razorpay Backend Intern interview.' },
 ]
 
@@ -38,8 +46,16 @@ export function AmbientCapture({
   assistantReply,
   onDismissReply,
   onSpeakReply,
+  onContactSaved,
+  mochiMood,
+  mochiMessage,
+  collisionCount = 0,
+  onOpenCalendar,
 }: Props) {
   const [text, setText] = useState('')
+  const [fullStage, setFullStage] = useState(false)
+  const [newPhone, setNewPhone] = useState('')
+  const [savingPhone, setSavingPhone] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   async function handleSubmit(e: React.FormEvent) {
@@ -55,92 +71,137 @@ export function AmbientCapture({
   const isHearing = micState === 'SPEECH_ACTIVE'
   const isMuted = micState === 'MUTED'
 
-  const headline = isOff
-    ? 'Tap to listen quietly'
+  const resolvedMood: MochiMood =
+    mochiMood ||
+    (isMuted ? 'muted' : isHearing || isListening || busy ? 'listen' : assistantReply ? 'talk' : 'idle')
+
+  const stageBg: Record<MochiMood, string> = {
+    idle: 'from-[#FFFDF7] via-[#FFFFFF] to-[#FAF6EE] border-[#EAE7E1]',
+    listen: 'from-[#ECFDF5] via-[#FFFFFF] to-[#F0FDF4] border-emerald-200',
+    talk: 'from-[#F0F9FF] via-[#FFFFFF] to-[#E0F2FE]/60 border-sky-200',
+    filler: 'from-[#F4F4F5] via-[#FFFFFF] to-[#F4F4F5] border-zinc-200',
+    clash: 'from-[#FFFBEB] via-[#FFFFFF] to-[#FEF3C7]/60 border-amber-200',
+    nodelay: 'from-[#FFF1F2] via-[#FFFFFF] to-[#FFE4E6]/60 border-rose-200',
+    proof: 'from-[#ECFDF5] via-[#FFFFFF] to-[#D1FAE5]/60 border-emerald-200',
+    debrief: 'from-[#EEF2FF] via-[#FFFFFF] to-[#E0E7FF]/60 border-indigo-200',
+    muted: 'from-[#F5F5F4] via-[#FFFFFF] to-[#F5F5F4] border-stone-200',
+  }
+
+  const bubbleTone: Record<MochiMood, string> = {
+    idle: 'border-[#EAE7E1] bg-white text-[#27272A]',
+    listen: 'border-emerald-200 bg-emerald-50/90 text-emerald-950',
+    talk: 'border-sky-200 bg-sky-50/90 text-sky-950',
+    filler: 'border-zinc-200 bg-zinc-100 text-zinc-700',
+    clash: 'border-amber-200 bg-amber-50/90 text-amber-950',
+    nodelay: 'border-rose-200 bg-rose-50/90 text-rose-900',
+    proof: 'border-emerald-200 bg-emerald-50/90 text-emerald-950',
+    debrief: 'border-indigo-200 bg-indigo-50/90 text-indigo-950',
+    muted: 'border-stone-200 bg-stone-100 text-stone-700',
+  }
+
+  const defaultMessage = isOff
+    ? 'Hey! I’m Mochi — tap me to listen quietly. I drop small talk & keep real promises.'
     : isHearing
-      ? 'Catching what you said…'
+      ? 'Catching what you said… keeping audio in RAM only.'
       : isMuted
-        ? 'Paused for privacy'
-        : 'Listening in the background'
+        ? 'Paused for privacy — tap Resume whenever you’re ready.'
+        : `Listening quietly · ${audioPurgedCount} clips wiped from RAM (0 bytes saved).`
 
-  const subtext = isOff
-    ? 'Ignore small talk, keep only real promises'
-    : isHearing
-      ? 'Will auto-finish after a short pause'
-      : isMuted
-        ? 'Your mic is muted · Tap Resume anytime'
-        : `Zero audio saved · ${audioPurgedCount} clips wiped from RAM`
+  const speechText = mochiMessage || defaultMessage
 
-  const orbColor = isHearing
-    ? 'bg-rose-500 text-white shadow-lg shadow-rose-500/30'
-    : isListening
-      ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/25'
-      : isMuted
-        ? 'bg-amber-500 text-white shadow-lg shadow-amber-500/25'
-        : 'bg-[#18181B] text-white shadow-lifted hover:bg-zinc-800'
-
-  const ringColor = isHearing ? 'bg-rose-400' : 'bg-emerald-400'
+  const sectionClasses = fullStage
+    ? `fixed inset-0 z-40 flex flex-col justify-between bg-gradient-to-b ${stageBg[resolvedMood]} p-5 sm:p-8 overflow-y-auto transition-colors duration-500`
+    : `animate-slide-up relative rounded-3xl border bg-gradient-to-b ${stageBg[resolvedMood]} p-5 shadow-soft sm:p-6 transition-all duration-500`
 
   return (
-    <section className="animate-slide-up rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft sm:p-6">
-      {/* Hero Orb Row */}
-      <div className="flex flex-col items-center text-center sm:flex-row sm:items-center sm:justify-between sm:text-left gap-5">
-        <div className="flex flex-col items-center gap-4 sm:flex-row">
-          {/* Animated Ripple Orb */}
-          <div className="relative flex h-20 w-20 shrink-0 items-center justify-center">
-            {(isListening || isHearing) && (
-              <>
-                <span
-                  className={`absolute inset-0 rounded-full ${ringColor} ${
-                    isHearing ? 'animate-ripple-fast' : 'animate-ripple'
-                  }`}
-                />
-                {isListening && (
-                  <span className={`absolute inset-0 rounded-full ${ringColor} animate-ripple-delayed`} />
-                )}
-              </>
-            )}
+    <section className={sectionClasses}>
+      {/* Top Status & Focus Stage Toggle */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-black/5 bg-white/80 px-3 py-1 text-[11px] font-semibold text-[#52525B] backdrop-blur-sm">
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+          <span>{audioPurgedCount} clips wiped · 0B saved</span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setFullStage((v) => !v)}
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-white/90 px-3 py-1 text-[11px] font-semibold text-[#18181B] shadow-sm transition hover:bg-white active:scale-95"
+          title={fullStage ? 'Return to compact view' : 'Expand Mochi to full screen'}
+        >
+          {fullStage ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+          <span>{fullStage ? 'Back to Tasks' : 'Full Stage'}</span>
+        </button>
+      </div>
+
+      {/* Dynamic Interactive Mochi Center Stage */}
+      <div className={`flex flex-col items-center text-center ${fullStage ? 'my-auto py-6' : 'mt-3'}`}>
+        {/* Live Speech Bubble */}
+        <div
+          className={`relative mb-2 max-w-md rounded-2xl border px-4 py-2 text-xs font-semibold leading-snug shadow-sm transition-all duration-300 sm:text-[13px] ${bubbleTone[resolvedMood]}`}
+        >
+          {speechText}
+        </div>
+
+        <MochiAvatar
+          mood={resolvedMood}
+          size={fullStage ? 320 : 228}
+          onClick={onToggleMic}
+          title={isOff ? 'Tap Mochi to start listening' : 'Tap Mochi to stop listening'}
+        />
+
+        {/* Direct Action Controls Under Mochi */}
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleMic}
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition active:scale-95 ${
+              isOff
+                ? 'bg-[#18181B] text-white shadow-sm hover:bg-zinc-800'
+                : isHearing
+                  ? 'bg-rose-600 text-white shadow-sm hover:bg-rose-700'
+                  : 'bg-emerald-600 text-white shadow-sm hover:bg-emerald-700'
+            }`}
+          >
+            {isOff ? <Mic className="h-3.5 w-3.5" /> : <Square className="h-3 w-3 fill-current" />}
+            <span>{isOff ? 'Start Listening' : isHearing ? 'Listening…' : 'Stop Mic'}</span>
+          </button>
+
+          {!isOff && (
             <button
-              onClick={onToggleMic}
-              className={`relative z-10 flex h-16 w-16 items-center justify-center rounded-full transition-all duration-300 active:scale-90 ${orbColor}`}
-              aria-label={isOff ? 'Start listening' : 'Stop listening'}
+              type="button"
+              onClick={onToggleMute}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#18181B] transition hover:bg-zinc-50 active:scale-95"
             >
-              {isOff ? <Mic className="h-6 w-6" /> : <Square className="h-5 w-5 fill-current" />}
+              {isMuted ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+              {isMuted ? 'Resume' : 'Pause'}
             </button>
-          </div>
+          )}
 
-          <div>
-            <h1 className="text-lg font-bold tracking-tight text-[#18181B]">{headline}</h1>
-            <p className="mt-0.5 flex items-center justify-center gap-1.5 text-xs text-[#71717A] sm:justify-start">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-              <span>{subtext}</span>
-            </p>
+          <button
+            type="button"
+            onClick={onToggleSttMode}
+            className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-2 text-xs font-medium text-[#71717A] transition hover:text-[#18181B] active:scale-95"
+            title="Switch between Auto-Detect (all 10+ Indian languages), Hinglish (Dictate), and Regional (Saaras)"
+          >
+            Mode:{' '}
+            <span className="font-semibold text-[#18181B]">
+              {sttMode === 'auto' ? 'Auto' : sttMode === 'dictate' ? 'Hinglish' : 'Regional'}
+            </span>
+          </button>
 
-            {/* Controls appear smoothly when mic is active */}
-            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-              {!isOff && (
-                <button
-                  type="button"
-                  onClick={onToggleMute}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-1 text-[11px] font-semibold text-[#18181B] transition hover:bg-zinc-100 active:scale-95"
-                >
-                  {isMuted ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-                  {isMuted ? 'Resume' : 'Pause'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onToggleSttMode}
-                className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-2.5 py-1 text-[11px] font-medium text-[#71717A] transition hover:text-[#18181B] active:scale-95"
-                title="Switch between Auto-Detect (all 10+ Indian languages), Hinglish (Dictate), and Regional (Saaras)"
-              >
-                Mode:{' '}
-                <span className="font-semibold text-[#18181B]">
-                  {sttMode === 'auto' ? 'Auto' : sttMode === 'dictate' ? 'Hinglish' : 'Regional'}
-                </span>
-              </button>
-            </div>
-          </div>
+          {collisionCount > 0 && onOpenCalendar && (
+            <button
+              type="button"
+              onClick={() => {
+                setFullStage(false)
+                onOpenCalendar()
+              }}
+              className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-amber-600 active:scale-95"
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              View {collisionCount} Overlap{collisionCount > 1 ? 's' : ''}
+            </button>
+          )}
         </div>
       </div>
 
@@ -213,6 +274,70 @@ export function AmbientCapture({
               <p className="mt-1 text-sm font-medium leading-relaxed text-[#18181B]">
                 {assistantReply.answer}
               </p>
+
+              {/* Executable 1-Tap Personal Assistant Actions (Call, WhatsApp, Links) */}
+              {assistantReply.actions && assistantReply.actions.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {assistantReply.actions.map((act, idx) => (
+                    <a
+                      key={`${act.type}-${idx}`}
+                      href={act.url}
+                      target={act.type === 'call' ? undefined : '_blank'}
+                      rel={act.type === 'call' ? undefined : 'noreferrer'}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold shadow-sm transition active:scale-95 ${
+                        act.type === 'call'
+                          ? 'bg-[#18181B] text-white hover:bg-zinc-800'
+                          : act.type === 'whatsapp'
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            : 'border border-[#EAE7E1] bg-white text-[#18181B] hover:bg-zinc-50'
+                      }`}
+                    >
+                      {act.type === 'call' ? (
+                        <Phone className="h-3.5 w-3.5" />
+                      ) : act.type === 'whatsapp' ? (
+                        <MessageCircle className="h-3.5 w-3.5" />
+                      ) : (
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      )}
+                      <span>{act.label}</span>
+                    </a>
+                  ))}
+                </div>
+              )}
+
+              {/* Inline Quick-Save Phone Form when contact isn't stored yet */}
+              {assistantReply.missing_contact && onContactSaved && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    if (!newPhone.trim() || !assistantReply.missing_contact) return
+                    setSavingPhone(true)
+                    try {
+                      await onContactSaved(assistantReply.missing_contact.name, newPhone.trim())
+                      setNewPhone('')
+                    } finally {
+                      setSavingPhone(false)
+                    }
+                  }}
+                  className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-white p-2.5"
+                >
+                  <UserPlus className="h-4 w-4 shrink-0 text-emerald-600" />
+                  <input
+                    type="tel"
+                    value={newPhone}
+                    onChange={(e) => setNewPhone(e.target.value)}
+                    placeholder={`${assistantReply.missing_contact.name}'s phone (e.g. +919876543210)`}
+                    className="min-w-[180px] flex-1 bg-transparent text-xs text-[#18181B] outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingPhone || !newPhone.trim()}
+                    className="rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+                  >
+                    {savingPhone ? 'Saving…' : 'Save & Dial'}
+                  </button>
+                </form>
+              )}
               {assistantReply.research_pack && (() => {
                 const rp = assistantReply.research_pack
                 return (

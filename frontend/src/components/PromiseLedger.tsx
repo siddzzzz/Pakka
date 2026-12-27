@@ -11,16 +11,21 @@ import {
   Loader2,
   Mail,
   MessageCircle,
+  Mic,
   RotateCcw,
   Search,
+  ShieldCheck,
   Sparkles,
+  Upload,
   User,
+  UserPlus,
   Wallet,
   Zap,
 } from 'lucide-react'
 import { useState } from 'react'
 import { API_BASE, api, getSessionId } from '../api'
 import type { Commitment, LanguageInfo, ResearchPack } from '../types'
+import { playBase64Audio } from '../utils/audio'
 
 type TabKey = 'outbound' | 'inbound' | 'soft_maybe'
 
@@ -36,6 +41,9 @@ interface Props {
   onTranslate: (id: string, lang: string) => void
   onOpenCircuitBreaker: (c: Commitment) => void
   onVerify: (c: Commitment) => void
+  onRefresh?: () => void
+  onNotify?: (msg: string, tone?: 'emerald' | 'amber' | 'coral' | 'neutral') => void
+  nowDate?: Date
 }
 
 function isImportantTask(title: string): boolean {
@@ -48,16 +56,17 @@ function isImportantTask(title: string): boolean {
   ].some((k) => low.includes(k))
 }
 
-function formatFriendlyDue(iso?: string | null): string {
+function formatFriendlyDue(iso?: string | null, nowRef?: Date): string {
   if (!iso) return 'Anytime'
   const dt = new Date(iso)
   if (Number.isNaN(dt.getTime())) return iso
-  const now = new Date()
+  const now = nowRef || new Date()
   const fmt = (d: Date) =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
   const dayKey = fmt(dt)
   const todayKey = fmt(now)
   const tmrwKey = fmt(new Date(now.getTime() + 86400000))
+  const yestKey = fmt(new Date(now.getTime() - 86400000))
   const time = dt.toLocaleTimeString('en-IN', {
     timeZone: 'Asia/Kolkata',
     hour: 'numeric',
@@ -66,8 +75,16 @@ function formatFriendlyDue(iso?: string | null): string {
   })
   if (dayKey === todayKey) return `Today, ${time}`
   if (dayKey === tmrwKey) return `Tomorrow, ${time}`
+  if (dayKey === yestKey) return `Yesterday, ${time}`
   const dateLabel = dt.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric' })
   return `${dateLabel}, ${time}`
+}
+
+function isPastDue(iso?: string | null, nowRef?: Date): boolean {
+  if (!iso) return false
+  const dt = new Date(iso)
+  if (Number.isNaN(dt.getTime())) return false
+  return dt.getTime() < (nowRef || new Date()).getTime()
 }
 
 export function PromiseLedger({
@@ -82,6 +99,9 @@ export function PromiseLedger({
   onTranslate,
   onOpenCircuitBreaker,
   onVerify,
+  onRefresh,
+  onNotify,
+  nowDate,
 }: Props) {
   const [tab, setTab] = useState<TabKey>('outbound')
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -89,6 +109,72 @@ export function PromiseLedger({
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [researchPacks, setResearchPacks] = useState<Record<string, ResearchPack>>({})
   const [researchingId, setResearchingId] = useState<string | null>(null)
+  const [proofBusyId, setProofBusyId] = useState<string | null>(null)
+  const [proofMsg, setProofMsg] = useState<Record<string, { ok: boolean; text: string }>>({})
+  const [voiceBusyId, setVoiceBusyId] = useState<string | null>(null)
+  const [pingOpenId, setPingOpenId] = useState<string | null>(null)
+  const [pingFriend, setPingFriend] = useState('')
+
+  async function handleProofUpload(id: string, file: File, lang: string) {
+    setProofBusyId(id)
+    try {
+      const res = await api.verifyProof(id, file, lang)
+      setProofMsg((prev) => ({ ...prev, [id]: { ok: res.verified, text: res.summary } }))
+      onNotify?.(res.verified ? 'Proof verified — marked done!' : 'Proof unclear — try a clearer receipt', res.verified ? 'emerald' : 'amber')
+      onRefresh?.()
+    } catch (err) {
+      onNotify?.(`Proof check failed: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    } finally {
+      setProofBusyId(null)
+    }
+  }
+
+  async function handleVoiceNote(c: Commitment, lang: string) {
+    setVoiceBusyId(c.id)
+    try {
+      const res = await api.generateVoiceNote(c.id, lang)
+      if (!res.audio_base64) {
+        onNotify?.('Could not synthesize voice note', 'coral')
+        return
+      }
+      playBase64Audio(res.audio_base64, res.audio_format || 'mp3', { force: true })
+      const bin = atob(res.audio_base64)
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      const file = new File([bytes], res.filename, { type: 'audio/mpeg' })
+
+      const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean; share?: (d: { files: File[]; text?: string }) => Promise<void> }
+      if (nav.canShare && nav.canShare({ files: [file] }) && nav.share) {
+        await nav.share({ files: [file], text: res.translated_text }).catch(() => {})
+      } else {
+        const url = URL.createObjectURL(file)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = res.filename
+        a.click()
+        URL.revokeObjectURL(url)
+      }
+      onNotify?.(`Voice note ready (${lang}) — share straight to WhatsApp!`, 'emerald')
+    } catch (err) {
+      onNotify?.(`Voice note error: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    } finally {
+      setVoiceBusyId(null)
+    }
+  }
+
+  async function handleAccountabilityPing(c: Commitment, lang: string) {
+    if (!pingFriend.trim()) return
+    try {
+      const res = await api.accountabilityPing(c.id, pingFriend.trim(), lang)
+      setPingOpenId(null)
+      setPingFriend('')
+      window.open(res.whatsapp_url, '_blank', 'noopener,noreferrer')
+      onNotify?.(`Looped in ${res.friend_name} for accountability!`, 'emerald')
+      onRefresh?.()
+    } catch (err) {
+      onNotify?.(`Ping error: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    }
+  }
 
   async function handleResearch(id: string) {
     setResearchingId(id)
@@ -217,8 +303,13 @@ export function PromiseLedger({
                       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#71717A]">
                         <span className="inline-flex items-center gap-1">
                           <Clock className="h-3.5 w-3.5 text-[#A1A1AA]" />
-                          {formatFriendlyDue(c.due_iso)}
+                          {formatFriendlyDue(c.due_iso, nowDate)}
                         </span>
+                        {!isSoft && isPastDue(c.due_iso, nowDate) && (
+                          <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                            Overdue
+                          </span>
+                        )}
                         {c.counterparty && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#FAF9F6] px-2 py-0.5 text-[11px] font-medium text-[#52525B]">
                             <User className="h-3 w-3 text-[#A1A1AA]" />
@@ -238,6 +329,16 @@ export function PromiseLedger({
                         {c.deferral_count === 1 && (
                           <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
                             Deferred once
+                          </span>
+                        )}
+                        {c.proof_verified && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                            <ShieldCheck className="h-3 w-3" /> Proof verified
+                          </span>
+                        )}
+                        {c.accountability_friend && (
+                          <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                            Witness: {c.accountability_friend}
                           </span>
                         )}
                       </div>
@@ -380,6 +481,40 @@ export function PromiseLedger({
                         {researchingId === c.id ? 'Prepping…' : 'Research & Prep'}
                       </button>
                       <button
+                        onClick={() => handleVoiceNote(c, targetLang)}
+                        disabled={voiceBusyId === c.id}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B] transition hover:border-emerald-300 hover:text-emerald-700 disabled:opacity-50"
+                        title="Translate & send as a WhatsApp voice note"
+                      >
+                        {voiceBusyId === c.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
+                        Voice Note
+                      </button>
+                      {!isSoft && (
+                        <>
+                          <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B] transition hover:border-emerald-300 hover:text-emerald-700">
+                            {proofBusyId === c.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                            {proofBusyId === c.id ? 'Checking…' : 'Proof'}
+                            <input
+                              type="file"
+                              accept="image/*,.pdf"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0]
+                                if (f) handleProofUpload(c.id, f, targetLang)
+                                e.target.value = ''
+                              }}
+                            />
+                          </label>
+                          <button
+                            onClick={() => setPingOpenId(pingOpenId === c.id ? null : c.id)}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B] transition hover:border-indigo-300 hover:text-indigo-700"
+                            title="Loop in a friend on WhatsApp"
+                          >
+                            <UserPlus className="h-3.5 w-3.5" /> Loop Friend
+                          </button>
+                        </>
+                      )}
+                      <button
                         onClick={() => onVerify(c)}
                         className="ml-auto inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#71717A] transition hover:text-[#18181B]"
                         title="Double-check with multiple AI models"
@@ -387,6 +522,34 @@ export function PromiseLedger({
                         <Sparkles className="h-3 w-3" /> Check
                       </button>
                     </div>
+
+                    {proofMsg[c.id] && (
+                      <div
+                        className={`rounded-xl px-3 py-2 text-xs ${
+                          proofMsg[c.id].ok ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        {proofMsg[c.id].text}
+                      </div>
+                    )}
+
+                    {pingOpenId === c.id && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 p-2.5">
+                        <input
+                          value={pingFriend}
+                          onChange={(e) => setPingFriend(e.target.value)}
+                          placeholder="Friend's name (e.g. Kabir)"
+                          className="min-w-[160px] flex-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleAccountabilityPing(c, targetLang)}
+                          className="rounded-full bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                        >
+                          Send Stakes on WA
+                        </button>
+                      </div>
+                    )}
 
                     {/* Research & Action Pack Card */}
                     {researchPacks[c.id] && (() => {

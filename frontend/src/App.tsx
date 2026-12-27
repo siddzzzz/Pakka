@@ -4,11 +4,14 @@ import { AmbientCapture } from './components/AmbientCapture'
 import { BenchmarkModal } from './components/BenchmarkModal'
 import { CalendarView } from './components/CalendarView'
 import { CircuitBreakerModal } from './components/CircuitBreakerModal'
+import { HabitInsightsPanel } from './components/HabitInsightsPanel'
+import type { MochiMood } from './components/MochiAvatar'
+import { MorningTriageModal } from './components/MorningTriageModal'
 import { PrismStream } from './components/PrismStream'
 import { PromiseLedger } from './components/PromiseLedger'
 import { SarvamStackView } from './components/SarvamStackView'
 import { SavedNotes } from './components/SavedNotes'
-import { TopControlBar, type WorkspaceTab } from './components/TopControlBar'
+import { TopControlBar, type DevClockState, type WorkspaceTab } from './components/TopControlBar'
 import type {
   AssistantReply,
   BenchmarkResult,
@@ -16,10 +19,11 @@ import type {
   LanguageInfo,
   LedgerResponse,
   MicState,
+  MorningTriageResponse,
   NoteItem,
   TelemetrySummary,
 } from './types'
-import { encodeWavFromChunks, isAudioPlaying, playBase64Audio } from './utils/audio'
+import { encodeWavFromChunks, isAudioPlaying, playBase64Audio, unlockAudio } from './utils/audio'
 import { buildOfflinePreviewState } from './utils/offlinePreview'
 
 const RMS_THRESHOLD = 0.018
@@ -71,6 +75,26 @@ export default function App() {
   const [wsConnected, setWsConnected] = useState(false)
   const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'waking'>('checking')
   const [previewActive, setPreviewActive] = useState(false)
+  const [morningTriage, setMorningTriage] = useState<MorningTriageResponse | null>(null)
+  const [triageOpen, setTriageOpen] = useState(false)
+  const [insightsTick, setInsightsTick] = useState(0)
+  const [devClock, setDevClock] = useState<DevClockState | null>(null)
+  const [clockTick, setClockTick] = useState(0)
+
+  const clockOffsetMs = (() => {
+    if (!devClock?.effective_ist || !devClock.simulated) return 0
+    const eff = Date.parse(devClock.effective_ist)
+    const real = devClock.real_ist ? Date.parse(devClock.real_ist) : Date.now()
+    if (Number.isNaN(eff) || Number.isNaN(real)) return 0
+    return eff - real
+  })()
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClockTick((t) => t + 1), 15000)
+    return () => window.clearInterval(id)
+  }, [])
+
+  const nowDate = new Date(Date.now() + clockOffsetMs + clockTick * 0)
 
   // Always-on pause-aware VAD state
   const [micState, setMicState] = useState<MicState>('OFF')
@@ -112,15 +136,20 @@ export default function App() {
     try {
       const wantTel = includeTelemetry || activeTabRef.current === 'stack'
       if (wantTel) {
-        const [led, tel, nt] = await Promise.all([api.ledger(), api.telemetry(), api.notes()])
+        const [led, tel, nt, tr, clk] = await Promise.all([api.ledger(), api.telemetry(), api.notes(), api.morningTriage(3), api.devClock()])
         setLedger(led)
         setTelemetry(tel)
         setNotes(nt.notes || [])
+        setMorningTriage(tr)
+        setDevClock(clk)
       } else {
-        const [led, nt] = await Promise.all([api.ledger(), api.notes()])
+        const [led, nt, tr, clk] = await Promise.all([api.ledger(), api.notes(), api.morningTriage(3), api.devClock()])
         setLedger(led)
         setNotes(nt.notes || [])
+        setMorningTriage(tr)
+        setDevClock(clk)
       }
+      setInsightsTick((k) => k + 1)
       setBackendStatus('online')
       setPreviewActive(false)
     } catch {
@@ -271,6 +300,7 @@ export default function App() {
   }, [])
 
   const startMic = useCallback(async () => {
+    unlockAudio()
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -354,12 +384,15 @@ export default function App() {
             api
               .ingestAudio(wavBlob, sttModeRef.current, selectedLangRef.current)
               .then((res) => {
+                if (res.ignored || !res.utterance) return
                 const c = res.utterance.classification
                 const colEv = res.events_emitted.find((e) => e.type === 'COLLISION_DETECTED')
                 if (res.assistant_reply) {
                   setAssistantReply(res.assistant_reply)
                   if (res.assistant_reply.audio_base64) {
-                    playBase64Audio(res.assistant_reply.audio_base64, res.assistant_reply.audio_format || 'wav')
+                    playBase64Audio(res.assistant_reply.audio_base64, res.assistant_reply.audio_format || 'mp3', {
+                      onBlocked: () => notify('Audio blocked by browser — tap the speaker icon to hear Pakka', 'amber'),
+                    })
                   }
                   notify('Answered from your live schedule · Audio wiped', 'emerald')
                 } else if (colEv) {
@@ -404,15 +437,22 @@ export default function App() {
   useEffect(() => () => stopMic(), [stopMic])
 
   const handleSendText = async (text: string) => {
+    unlockAudio()
     setBusy(true)
     try {
       const res = await api.ingestText(text, selectedLang)
+      if (res.ignored || !res.utterance) {
+        notify('Ignored empty text', 'neutral')
+        return
+      }
       const c = res.utterance.classification
       const colEv = res.events_emitted.find((e) => e.type === 'COLLISION_DETECTED')
       if (res.assistant_reply) {
         setAssistantReply(res.assistant_reply)
         if (res.assistant_reply.audio_base64) {
-          playBase64Audio(res.assistant_reply.audio_base64, res.assistant_reply.audio_format || 'wav')
+          playBase64Audio(res.assistant_reply.audio_base64, res.assistant_reply.audio_format || 'mp3', {
+            onBlocked: () => notify('Audio blocked by browser — tap the speaker icon to hear Pakka', 'amber'),
+          })
         }
         notify('Answered from your schedule', 'emerald')
       } else if (colEv) {
@@ -561,10 +601,117 @@ export default function App() {
     }
   }
 
+  const handleClearAll = async () => {
+    try {
+      await api.resetSession()
+      setAssistantReply(null)
+      setCircuitTarget(null)
+      setMorningTriage(null)
+      notify('Cleared all events, notes, and logs', 'neutral')
+      await refreshAll()
+    } catch (err) {
+      notify(`Clear failed: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    }
+  }
+
+  const handleSetClock = async (payload: { target_iso?: string; offset_minutes?: number }) => {
+    try {
+      const res = await api.setDevClock(payload)
+      setDevClock(res)
+      if (res.reminders_fired?.length) {
+        const first = res.reminders_fired[0]
+        notify(
+          `Reminder fired (${first.minutes_until_due}m): ${first.commitment.title}`,
+          'amber',
+        )
+      } else {
+        notify('Test clock updated', 'neutral')
+      }
+      await refreshAll()
+    } catch (err) {
+      notify(`Clock error: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    }
+  }
+
+  const handleResetClock = async () => {
+    try {
+      const res = await api.resetDevClock()
+      setDevClock(res)
+      notify('Synced back to real IST time', 'emerald')
+      await refreshAll()
+    } catch (err) {
+      notify(`Sync error: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    }
+  }
+
   const allCalendarItems = [...ledger.outbound, ...ledger.inbound, ...ledger.soft_maybe]
 
+  const isNightTime = (() => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(nowDate)
+    const hh = parseInt(parts.find((p) => p.type === 'hour')?.value || '12', 10)
+    const mm = parseInt(parts.find((p) => p.type === 'minute')?.value || '0', 10)
+    const mins = (hh % 24) * 60 + mm
+    return mins >= 20 * 60 + 30 || mins < 5 * 60
+  })()
+
+  const latestUtt = ledger.recent_utterances[0]
+  const mochiMood: MochiMood = circuitTarget
+    ? 'nodelay'
+    : micState === 'MUTED'
+      ? 'muted'
+      : isAudioPlaying() || Boolean(assistantReply)
+        ? 'talk'
+        : micState === 'SPEECH_ACTIVE' || micState === 'LISTENING_SILENCE' || busy
+          ? 'listen'
+          : toast?.tone === 'coral'
+            ? 'nodelay'
+            : toast?.tone === 'emerald'
+              ? 'proof'
+              : isNightTime
+                ? 'debrief'
+                : ledger.collision_count > 0
+                  ? 'clash'
+                  : latestUtt?.classification === 'filler'
+                    ? 'filler'
+                    : 'idle'
+
+  const mochiMessage = toast?.text
+    ? toast.text
+    : circuitTarget
+      ? `Nahi yaar! "${circuitTarget.title}" ko delay nahi kar sakte.`
+      : assistantReply
+        ? assistantReply.answer
+        : micState === 'SPEECH_ACTIVE'
+          ? 'Listening closely… go ahead in Hinglish, Hindi, or any Indian language.'
+          : micState === 'LISTENING_SILENCE'
+            ? 'Quietly armed — small talk stays out, real promises lock in.'
+            : isNightTime
+              ? 'Evening time! Ready for your 9 PM Debrief & Excuses Mirror in Insights.'
+              : ledger.collision_count > 0
+                ? `Whoa — ${ledger.collision_count} overlapping promise${ledger.collision_count > 1 ? 's' : ''} on your calendar. Tap to check!`
+                : latestUtt?.classification === 'filler'
+                  ? 'Just tossed polite filler off your calendar!'
+                  : undefined
+
+  const appBgByMood: Record<MochiMood, string> = {
+    idle: 'bg-[#FAF9F6]',
+    listen: 'bg-[#F3FBF7]',
+    talk: 'bg-[#F3F9FD]',
+    filler: 'bg-[#F6F6F5]',
+    clash: 'bg-[#FCF9EF]',
+    nodelay: 'bg-[#FDF4F5]',
+    proof: 'bg-[#F3FBF7]',
+    debrief: 'bg-[#F4F5FC]',
+    muted: 'bg-[#F6F5F3]',
+  }
+
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#18181B]">
+    <div className={`min-h-screen ${appBgByMood[mochiMood]} text-[#18181B] transition-colors duration-700`}>
       <TopControlBar
         activeTab={activeTab}
         onSelectTab={(t) => {
@@ -581,6 +728,11 @@ export default function App() {
         activeProducts={telemetry?.active_products ?? 0}
         totalProducts={telemetry?.total_products ?? 11}
         wsConnected={wsConnected}
+        onClearAll={handleClearAll}
+        devClock={devClock}
+        nowDate={nowDate}
+        onSetClock={handleSetClock}
+        onResetClock={handleResetClock}
       />
 
       {/* Floating Pill Toast */}
@@ -644,6 +796,20 @@ export default function App() {
             </button>
           </div>
         )}
+        {activeTab === 'live' && morningTriage?.needs_triage && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950">
+            <span>
+              <b>{morningTriage.today_count} promises lined up today.</b> Keeping max {morningTriage.cap} beats snoozing everything.
+            </span>
+            <button
+              type="button"
+              onClick={() => setTriageOpen(true)}
+              className="shrink-0 rounded-full bg-[#18181B] px-3 py-1 text-[11px] font-semibold text-white hover:bg-zinc-800"
+            >
+              Pick Top 3
+            </button>
+          </div>
+        )}
         {activeTab === 'live' && (
           <div className="space-y-5">
             <AmbientCapture
@@ -661,6 +827,19 @@ export default function App() {
               assistantReply={assistantReply}
               onDismissReply={() => setAssistantReply(null)}
               onSpeakReply={handleSpeakReply}
+              onContactSaved={async (name, phone) => {
+                await api.saveContact({ name, phone })
+                notify(`Saved ${name} (${phone}) — tap Call anytime!`, 'emerald')
+                if (assistantReply?.question) {
+                  const re = await api.ingestText(assistantReply.question, selectedLang)
+                  if (re.assistant_reply) setAssistantReply(re.assistant_reply)
+                }
+                refreshAll()
+              }}
+              mochiMood={mochiMood}
+              mochiMessage={mochiMessage}
+              collisionCount={ledger.collision_count}
+              onOpenCalendar={() => setActiveTab('calendar')}
             />
 
             <PromiseLedger
@@ -675,6 +854,9 @@ export default function App() {
               onTranslate={handleTranslate}
               onOpenCircuitBreaker={(c) => setCircuitTarget(c)}
               onVerify={handleVerify}
+              onRefresh={() => refreshAll()}
+              onNotify={notify}
+              nowDate={nowDate}
             />
 
             <SavedNotes
@@ -702,18 +884,33 @@ export default function App() {
             onVerify={handleVerify}
             onResolveConflict={handleResolveConflict}
             resolvingId={resolvingId}
+            nowDate={nowDate}
           />
         )}
 
         {activeTab === 'stack' && (
-          <SarvamStackView
-            telemetry={telemetry}
-            languages={languages}
-            defaultLang={selectedLang}
-            onRefresh={() => refreshAll(true)}
-          />
+          <div className="space-y-5">
+            <HabitInsightsPanel refreshSignal={insightsTick} onNotify={notify} />
+            <SarvamStackView
+              telemetry={telemetry}
+              languages={languages}
+              defaultLang={selectedLang}
+              onRefresh={() => refreshAll(true)}
+            />
+          </div>
         )}
       </main>
+
+      {triageOpen && morningTriage && (
+        <MorningTriageModal
+          triage={morningTriage}
+          onClose={() => setTriageOpen(false)}
+          onApplied={(msg) => {
+            notify(msg, 'emerald')
+            refreshAll()
+          }}
+        />
+      )}
 
       {circuitTarget && (
         <CircuitBreakerModal
