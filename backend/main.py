@@ -17,18 +17,24 @@ from sqlalchemy.orm import Session
 from backend.config import SUPPORTED_LANGUAGES, settings
 from backend.db import (
     Commitment,
+    Contact,
     DailySummary,
+    IfThenRule,
     Note,
     SessionLocal,
     UtteranceLog,
     current_session_id,
     get_current_session_id,
     get_db,
+    get_session_clock_status,
     init_db,
     now_ist,
     now_ist_iso,
+    reset_session_clock,
     reset_session_data,
     sanitize_session_id,
+    set_session_clock_iso,
+    shift_session_clock_minutes,
 )
 from backend.schemas import (
     CircuitBreakerRespondRequest,
@@ -40,6 +46,7 @@ from backend.schemas import (
     VerifyRequest,
 )
 from backend.services.action_agent_service import research_and_prepare_task
+from backend.services.assistant_actions import serialize_contact, upsert_contact
 from backend.services.assistant_service import answer_schedule_question, resolve_commitment_conflict
 from backend.services.clone_service import (
     get_active_voice_id,
@@ -53,6 +60,18 @@ from backend.services.cowork_service import build_calendar_and_wa_links, generat
 from backend.services.demo_service import DEMO_SCENARIOS, load_instant_demo
 from backend.services.doc_service import parse_document_bytes
 from backend.services.errors import DB_ERRORS, PARSE_ERRORS, UPSTREAM_ERRORS
+from backend.services.game_changers import (
+    apply_morning_triage,
+    body_double_checkin,
+    build_accountability_ping,
+    compute_excuses_mirror,
+    compute_morning_triage,
+    compute_trust_memory,
+    find_current_gap_suggestion,
+    generate_voice_note_followup,
+    record_deferral_reason,
+    verify_proof_for_commitment,
+)
 from backend.services.limits import check_and_record_paid_call, get_usage_snapshot
 from backend.services.llm_service import generate_debrief_script
 from backend.services.mcp_service import handle_mcp_request
@@ -147,7 +166,6 @@ async def reminder_ticker() -> None:
             continue
         db = SessionLocal()
         try:
-            current = now_ist()
             rows = (
                 db.query(Commitment)
                 .execution_options(skip_session_scope=True)
@@ -162,7 +180,10 @@ async def reminder_ticker() -> None:
                 if not c.due_iso:
                     continue
                 try:
+                    current = now_ist(c.session_id)
                     due_dt = datetime.fromisoformat(c.due_iso)
+                    if due_dt.tzinfo is None:
+                        due_dt = due_dt.replace(tzinfo=current.tzinfo)
                     delta_min = (due_dt - current).total_seconds() / 60.0
                     if -60 <= delta_min <= 15:
                         c.reminder_sent = True
@@ -244,6 +265,74 @@ async def session_reset(db: Session = Depends(get_db)):
     return result
 
 
+@app.get("/api/dev/clock")
+def get_dev_clock():
+    return get_session_clock_status()
+
+
+@app.post("/api/dev/clock")
+async def set_dev_clock(payload: Dict[str, Any], db: Session = Depends(get_db)):
+    sid = get_current_session_id()
+    target_iso = payload.get("target_iso")
+    offset_minutes = payload.get("offset_minutes")
+    if target_iso:
+        try:
+            status = set_session_clock_iso(str(target_iso), sid)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid target_iso: {exc}") from exc
+    elif offset_minutes is not None:
+        status = shift_session_clock_minutes(int(offset_minutes), sid)
+    else:
+        status = get_session_clock_status(sid)
+
+    # Immediately evaluate upcoming/due reminders for this session so testing is instant
+    current = now_ist(sid)
+    fired: List[Dict[str, Any]] = []
+    rows = (
+        db.query(Commitment)
+        .filter(
+            Commitment.status.in_(["scheduled", "circuit_broken"]),
+            Commitment.reminder_sent == False,  # noqa: E712
+        )
+        .all()
+    )
+    for c in rows:
+        if not c.due_iso:
+            continue
+        try:
+            due_dt = datetime.fromisoformat(c.due_iso)
+            if due_dt.tzinfo is None:
+                due_dt = due_dt.replace(tzinfo=current.tzinfo)
+            delta_min = (due_dt - current).total_seconds() / 60.0
+            if -60 <= delta_min <= 15:
+                c.reminder_sent = True
+                db.commit()
+                ser = serialize_commitment(c)
+                fired.append({"commitment": ser, "minutes_until_due": round(delta_min)})
+                await ws_manager.broadcast(
+                    {"type": "REMINDER_FIRED", "commitment": ser, "minutes_until_due": round(delta_min)},
+                    session_id=sid,
+                )
+        except (ValueError, TypeError):
+            continue
+
+    await ws_manager.broadcast({"type": "INGEST_UPDATE", "data": {"source": "dev_clock"}}, session_id=sid)
+    return {**status, "reminders_fired": fired}
+
+
+@app.post("/api/dev/clock/reset")
+async def reset_dev_clock(db: Session = Depends(get_db)):
+    sid = get_current_session_id()
+    status = reset_session_clock(sid)
+    # Allow re-testing reminders cleanly after snapping back to real time
+    db.query(Commitment).filter(Commitment.session_id == sid).update(
+        {Commitment.reminder_sent: False}, synchronize_session=False
+    )
+    db.commit()
+    await ws_manager.broadcast({"type": "INGEST_UPDATE", "data": {"source": "dev_clock_reset"}}, session_id=sid)
+    return status
+
+
 @app.get("/api/health")
 def health(db: Session = Depends(get_db)):
     tel = get_telemetry_summary(db)
@@ -313,9 +402,19 @@ async def ingest_audio(
     # Explicitly drop raw bytes reference immediately after STT
     del raw
     gc.collect()
-    transcript = stt_res["transcript"]
-    if not transcript:
-        raise HTTPException(status_code=422, detail="No speech recognized in segment")
+    transcript = (stt_res["transcript"] or "").strip()
+    if not transcript or transcript.startswith("request_id="):
+        return {
+            "ignored": True,
+            "reason": "no_speech",
+            "utterance": None,
+            "commitments": [],
+            "notes": [],
+            "audio_purged": True,
+            "bytes_saved": 0,
+            "events_emitted": [],
+            "assistant_reply": None,
+        }
 
     res = process_utterance(
         db=db,
@@ -399,6 +498,38 @@ def delete_note(note_id: str, db: Session = Depends(get_db)):
     return {"deleted": True, "id": note_id}
 
 
+@app.get("/api/contacts")
+def list_contacts(db: Session = Depends(get_db)):
+    rows = db.query(Contact).order_by(Contact.name.asc()).all()
+    return {"contacts": [serialize_contact(c) for c in rows]}
+
+
+@app.post("/api/contacts")
+def save_contact(payload: Dict[str, Any], db: Session = Depends(get_db)):
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="name is required")
+    row = upsert_contact(
+        db=db,
+        name=name,
+        phone=str(payload.get("phone") or "").strip() or None,
+        email=str(payload.get("email") or "").strip() or None,
+        relation=str(payload.get("relation") or "family").strip(),
+        aliases=str(payload.get("aliases") or "").strip(),
+    )
+    return serialize_contact(row)
+
+
+@app.delete("/api/contacts/{contact_id}")
+def delete_contact(contact_id: str, db: Session = Depends(get_db)):
+    row = db.query(Contact).filter(Contact.id == contact_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": contact_id}
+
+
 @app.get("/api/ledger")
 def get_ledger(db: Session = Depends(get_db)):
     all_c = db.query(Commitment).order_by(Commitment.created_at.desc()).all()
@@ -449,6 +580,7 @@ def complete_commitment(commitment_id: str, db: Session = Depends(get_db)):
     if not c:
         raise HTTPException(status_code=404, detail="Commitment not found")
     c.status = "completed"
+    c.completed_at = now_ist_iso()
     db.commit()
     db.refresh(c)
     return serialize_commitment(c)
@@ -459,6 +591,9 @@ async def defer_commitment(commitment_id: str, payload: DeferRequest, db: Sessio
     c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Commitment not found")
+
+    # Record every excuse for the Excuses Mirror pattern breaker
+    record_deferral_reason(c, payload.reason)
 
     # Anti-laziness rule: important/protected commitments (tuition, exams, interviews, doctor, deadlines)
     # cannot be delayed even once — immediately trigger the 60s reset!
@@ -748,10 +883,15 @@ def generate_debrief(payload: DebriefRequest, request: Request, db: Session = De
     if not audio_res.get("audio_base64"):
         audio_res = synthesize_speech(spoken_script, language_code=payload.language_code)
 
+    summary_md = synth["summary_markdown"]
+    mirror = compute_excuses_mirror(db)
+    if mirror["total_excuses"] > 0:
+        summary_md = f"{summary_md}\n\n### Excuses Mirror\n- {mirror['mirror_line']}"
+
     summary = DailySummary(
         id=f"deb_{uuid.uuid4().hex[:10]}",
         date_ist=now_ist_iso()[:10],
-        summary_markdown=synth["summary_markdown"],
+        summary_markdown=summary_md,
         stats_json=json.dumps(stats),
         audio_base64=None,  # Keep SQLite lean; audio streams directly in the response
         language_code=payload.language_code,
@@ -763,15 +903,208 @@ def generate_debrief(payload: DebriefRequest, request: Request, db: Session = De
     return {
         "id": summary.id,
         "date_ist": summary.date_ist,
-        "summary_markdown": synth["summary_markdown"],
+        "summary_markdown": summary_md,
         "spoken_script": spoken_script,
         "stats": stats,
+        "excuses_mirror": mirror,
         "audio_base64": audio_res.get("audio_base64"),
         "audio_format": audio_res.get("format", "mp3"),
         "tts_engine": audio_res.get("engine", "bulbul"),
         "language_code": payload.language_code,
         "tomorrow_needs_time": tomorrow_needs_time,
     }
+
+
+@app.get("/api/trust-memory")
+def trust_memory(db: Session = Depends(get_db)):
+    return compute_trust_memory(db)
+
+
+@app.get("/api/excuses-mirror")
+def excuses_mirror(db: Session = Depends(get_db)):
+    return compute_excuses_mirror(db)
+
+
+@app.post("/api/commitments/{commitment_id}/verify-proof")
+async def verify_proof(
+    commitment_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    language_code: str = Form("en-IN"),
+    db: Session = Depends(get_db),
+):
+    check_and_record_paid_call(request, units=1)
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    raw = await file.read(MAX_DOC_BYTES + 1)
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty proof file")
+    if len(raw) > MAX_DOC_BYTES:
+        del raw
+        raise HTTPException(status_code=413, detail="Proof file exceeds 10 MB limit")
+    try:
+        res = verify_proof_for_commitment(db, c, raw, filename=file.filename or "proof.png", language_code=language_code)
+    except UPSTREAM_ERRORS as exc:
+        raise HTTPException(status_code=502, detail=f"Proof verification failed: {exc}") from exc
+    finally:
+        del raw
+        gc.collect()
+    await ws_manager.broadcast({"type": "INGEST_UPDATE", "data": {"source": "verify_proof"}})
+    return res
+
+
+@app.post("/api/commitments/{commitment_id}/voice-note")
+def voice_note_followup(
+    commitment_id: str,
+    request: Request,
+    payload: Dict[str, Any] | None = None,
+    db: Session = Depends(get_db),
+):
+    check_and_record_paid_call(request, units=1)
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    lang = str((payload or {}).get("target_language_code") or "hi-IN")
+    return generate_voice_note_followup(c, target_language_code=lang)
+
+
+@app.post("/api/commitments/{commitment_id}/accountability-ping")
+def accountability_ping(
+    commitment_id: str,
+    payload: Dict[str, Any],
+    db: Session = Depends(get_db),
+):
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    friend_name = str(payload.get("friend_name") or "").strip()
+    if not friend_name:
+        raise HTTPException(status_code=400, detail="friend_name is required")
+    lang = str(payload.get("language_code") or "en-IN")
+    return build_accountability_ping(db, c, friend_name=friend_name, language_code=lang)
+
+
+@app.get("/api/triage/morning")
+def morning_triage(cap: int = 3, db: Session = Depends(get_db)):
+    return compute_morning_triage(db, max_cap=max(1, min(7, cap)))
+
+
+@app.post("/api/triage/apply")
+async def morning_triage_apply(payload: Dict[str, Any], db: Session = Depends(get_db)):
+    keep_ids = payload.get("keep_ids") or []
+    overflow_mode = str(payload.get("overflow_mode") or "tomorrow")
+    if overflow_mode not in ("tomorrow", "parking_lot"):
+        overflow_mode = "tomorrow"
+    res = apply_morning_triage(db, keep_ids=[str(x) for x in keep_ids], overflow_mode=overflow_mode)
+    await ws_manager.broadcast({"type": "INGEST_UPDATE", "data": {"source": "morning_triage"}})
+    return res
+
+
+@app.get("/api/triggers")
+def list_triggers(db: Session = Depends(get_db)):
+    rows = db.query(IfThenRule).order_by(IfThenRule.created_at.desc()).all()
+    return {
+        "rules": [
+            {
+                "id": r.id,
+                "trigger_phrase": r.trigger_phrase,
+                "trigger_type": r.trigger_type,
+                "action_text": r.action_text,
+                "counterparty": r.counterparty,
+                "active": bool(r.active),
+                "last_triggered_at": r.last_triggered_at,
+                "created_at": r.created_at,
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.post("/api/triggers")
+def create_trigger(payload: Dict[str, Any], db: Session = Depends(get_db)):
+    phrase = str(payload.get("trigger_phrase") or "").strip()
+    action = str(payload.get("action_text") or "").strip()
+    if not phrase or not action:
+        raise HTTPException(status_code=400, detail="trigger_phrase and action_text are required")
+    ttype = str(payload.get("trigger_type") or "context")
+    if ttype not in ("context", "salary", "gap", "routine"):
+        ttype = "context"
+    rule = IfThenRule(
+        id=f"trg_{uuid.uuid4().hex[:10]}",
+        trigger_phrase=phrase[:120],
+        trigger_type=ttype,
+        action_text=action[:240],
+        counterparty=str(payload.get("counterparty") or "").strip() or None,
+        active=True,
+        last_triggered_at=None,
+        created_at=now_ist_iso(),
+    )
+    db.add(rule)
+    db.commit()
+    db.refresh(rule)
+    return {
+        "id": rule.id,
+        "trigger_phrase": rule.trigger_phrase,
+        "trigger_type": rule.trigger_type,
+        "action_text": rule.action_text,
+        "counterparty": rule.counterparty,
+        "active": bool(rule.active),
+        "last_triggered_at": rule.last_triggered_at,
+        "created_at": rule.created_at,
+    }
+
+
+@app.delete("/api/triggers/{rule_id}")
+def delete_trigger(rule_id: str, db: Session = Depends(get_db)):
+    row = db.query(IfThenRule).filter(IfThenRule.id == rule_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Trigger rule not found")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": rule_id}
+
+
+@app.post("/api/triggers/{rule_id}/fire")
+def fire_trigger(rule_id: str, db: Session = Depends(get_db)):
+    import urllib.parse as _up
+
+    row = db.query(IfThenRule).filter(IfThenRule.id == rule_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Trigger rule not found")
+    row.last_triggered_at = now_ist_iso()
+    db.commit()
+    wa_url = f"https://wa.me/?text={_up.quote(row.action_text)}"
+    return {
+        "fired": True,
+        "rule_id": row.id,
+        "trigger_phrase": row.trigger_phrase,
+        "action_text": row.action_text,
+        "whatsapp_url": wa_url,
+        "last_triggered_at": row.last_triggered_at,
+    }
+
+
+@app.get("/api/gaps/now")
+def gaps_now(db: Session = Depends(get_db)):
+    return find_current_gap_suggestion(db)
+
+
+@app.post("/api/body-double/{commitment_id}/checkin")
+def body_double_endpoint(
+    commitment_id: str,
+    request: Request,
+    payload: Dict[str, Any] | None = None,
+    db: Session = Depends(get_db),
+):
+    check_and_record_paid_call(request, units=1)
+    c = db.query(Commitment).filter(Commitment.id == commitment_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    elapsed = int((payload or {}).get("elapsed_seconds") or 120)
+    note = str((payload or {}).get("progress_note") or "")
+    lang = str((payload or {}).get("language_code") or "hi-IN")
+    return body_double_checkin(c.title, elapsed_seconds=elapsed, progress_note=note, language_code=lang)
 
 
 @app.post("/api/demo/instant")

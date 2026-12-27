@@ -10,7 +10,22 @@ from sqlalchemy.orm import Session
 
 from backend.db import Commitment, Note, UtteranceLog, now_ist_iso
 from backend.services.action_agent_service import research_and_prepare_task
+from backend.services.assistant_actions import (
+    detect_direct_command,
+    execute_personal_action,
+    is_schedule_question,
+    save_note_dedup,
+    upsert_contact,
+)
 from backend.services.assistant_service import answer_schedule_question
+from backend.services.conversation_memory import (
+    build_day_context,
+    clear_pending_slot,
+    get_pending_slot,
+    interpret_pending_slot_reply,
+    record_turn,
+    set_pending_slot,
+)
 from backend.services.cowork_service import build_calendar_and_wa_links, generate_first_mile_pack
 from backend.services.errors import PARSE_ERRORS
 from backend.services.llm_service import extract_commitments, force_extract_commitments
@@ -100,6 +115,12 @@ _DIRECT_HELP_RE = re.compile(
     r"(?:help\s+kar\s*(?:do|de|dena)|help\s+कर\s*(?:दो|दे|देना)|madad\s+kar|मदद\s+कर|"
     r"taiyar(?:i)?\s+kar|तैयार(?:ी)?\s+कर|bata\s*(?:do|de)|बता\s*(?:दो|दे)|"
     r"samjha\s*(?:do|de)|समझा\s*(?:दो|दे)|"
+    r"(?:what\s+is|what'?s)\s+(?:upcoming|next)|upcoming\s+(?:event|task|schedule|plan)|"
+    r"(?:mera|meri|aaj|kal)\s+(?:next|agla|agli)\s+(?:kya|kaam|event|schedule|task)|"
+    r"(?:next|agla|agli)\s+(?:kya\s+scheduled|kya\s+hai|kaam\s+kya|event\s+kya)|"
+    r"(?:subah|dopahar|shaam|raat|morning|afternoon|evening|tonight|night|सुबह|दोपहर|शाम|रात)"
+    r"\s+(?:ko|mein|me|को|में)?\s*(?:kya|koi|क्या|कोई)\s*(?:kaam|hai|scheduled|plan|karna|काम|है|प्लान)|"
+    r"what(?:'s|\s+do\s+i\s+have)\s+(?:this\s+|tomorrow\s+)?(?:morning|afternoon|evening|tonight|night)|"
     r"(?:prepare|prep)\s+(?:a|an|my|the|karne|करने)|help\s+me\s+(?:prepare|with)|"
     r"interview\s+(?:mein|में)\s+help|prep\s+doc|research\s+(?:on|about|for))",
     re.IGNORECASE,
@@ -113,6 +134,10 @@ def is_addressed_to_pakka(text: str, source_type: str = "ambient_mic", llm_flagg
     Explicit first-person help/prep requests ('mujhe ... help kar do') DO trigger directly.
     """
     if source_type == "manual_text":
+        return True
+    if is_schedule_question(text or ""):
+        return True
+    if detect_direct_command(text or "") is not None:
         return True
     if _WAKE_RE.search(text or ""):
         return True
@@ -215,6 +240,11 @@ def serialize_utterance(u: UtteranceLog) -> Dict[str, Any]:
 
 
 def serialize_commitment(c: Commitment) -> Dict[str, Any]:
+    raw_hist = getattr(c, "deferral_history_json", None) or "[]"
+    try:
+        deferral_history = json.loads(raw_hist) if isinstance(raw_hist, str) else list(raw_hist)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        deferral_history = []
     return {
         "id": c.id,
         "utterance_id": c.utterance_id,
@@ -226,6 +256,11 @@ def serialize_commitment(c: Commitment) -> Dict[str, Any]:
         "sincerity_prob": round(float(c.sincerity_prob or 0.0), 4),
         "deferral_count": int(c.deferral_count or 0),
         "deferral_risk_prob": round(float(c.deferral_risk_prob or 0.0), 4),
+        "deferral_history": deferral_history,
+        "proof_summary": getattr(c, "proof_summary", None),
+        "proof_verified": bool(getattr(c, "proof_verified", False)),
+        "accountability_friend": getattr(c, "accountability_friend", None),
+        "completed_at": getattr(c, "completed_at", None),
         "collision_with_id": c.collision_with_id,
         "cowork_draft_text": c.cowork_draft_text,
         "cowork_draft_localized": c.cowork_draft_localized,
@@ -236,6 +271,68 @@ def serialize_commitment(c: Commitment) -> Dict[str, Any]:
         "reminder_sent": bool(c.reminder_sent),
         "created_at": c.created_at,
     }
+
+
+def _find_duplicate_commitment(
+    db: Session,
+    title: str,
+    direction: str,
+    due_iso: str | None,
+) -> Commitment | None:
+    """
+    Prevent creating 2–3 duplicate cards when the user repeats the same promise
+    in consecutive speech chunks or types it multiple times.
+    """
+    norm_new = re.sub(r"[^a-z0-9\u0900-\u0D7F]+", " ", (title or "").lower()).strip()
+    if not norm_new:
+        return None
+    active = (
+        db.query(Commitment)
+        .filter(
+            Commitment.direction == direction,
+            Commitment.status.in_(["scheduled", "soft_maybe", "circuit_broken"]),
+        )
+        .all()
+    )
+    target_dt = None
+    if due_iso:
+        try:
+            target_dt = datetime.fromisoformat(due_iso)
+        except PARSE_ERRORS:
+            target_dt = None
+
+    for other in active:
+        norm_old = re.sub(r"[^a-z0-9\u0900-\u0D7F]+", " ", (other.title or "").lower()).strip()
+        same_text = norm_new == norm_old or (
+            len(norm_new) >= 8 and len(norm_old) >= 8 and (norm_new in norm_old or norm_old in norm_new)
+        )
+        if not same_text and not _titles_share_subject(other.title, title):
+            continue
+        if not same_text:
+            # Require stronger overlap when titles aren't exact/substring matches
+            tok_a = {w for w in norm_new.split() if len(w) > 2 and w not in _STOP_WORDS}
+            tok_b = {w for w in norm_old.split() if len(w) > 2 and w not in _STOP_WORDS}
+            if not tok_a or not tok_b:
+                continue
+            overlap = len(tok_a & tok_b) / min(len(tok_a), len(tok_b))
+            if overlap < 0.75:
+                continue
+
+        # Check time closeness: same date/unscheduled or within 60 minutes
+        if target_dt is None and not other.due_iso:
+            return other
+        if target_dt is not None and other.due_iso:
+            try:
+                odt = datetime.fromisoformat(other.due_iso)
+                if abs((target_dt - odt).total_seconds()) <= 60 * 60:
+                    return other
+                if "T00:00:00" in other.due_iso and target_dt.strftime("%Y-%m-%d") == odt.strftime("%Y-%m-%d"):
+                    return other
+            except PARSE_ERRORS:
+                continue
+        elif same_text:
+            return other
+    return None
 
 
 def _detect_collision(db: Session, due_iso: str | None, exclude_id: str | None = None) -> str | None:
@@ -278,9 +375,172 @@ def process_utterance(
                -> SQLite persistence + WS events
     """
     clean = (transcript or "").strip()
+    if not clean or clean.startswith("request_id="):
+        return {
+            "ignored": True,
+            "reason": "empty_speech",
+            "utterance": None,
+            "commitments": [],
+            "notes": [],
+            "audio_purged": True,
+            "bytes_saved": 0,
+            "events_emitted": [],
+            "assistant_reply": None,
+        }
     detected_lang = detect_indic_language(clean, default_lang=detected_lang)
     now_iso = now_ist_iso()
     events_emitted: List[Dict[str, Any]] = []
+
+    # 0. Smooth multi-turn follow-up resolution!
+    #    If Pakka just asked for a missing detail (city, phone number, clarification),
+    #    treat the user's very next reply (even 1 word like "Bangalore" or "9876543210") as the answer.
+    pending_slot = get_pending_slot()
+    if pending_slot is not None:
+        followup = interpret_pending_slot_reply(clean, pending_slot)
+        if followup is not None:
+            clear_pending_slot()
+            utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
+            f_action = followup["action"]
+            if f_action == "cancel":
+                reply_msg = "Theek hai, chhod diya!" if detected_lang == "hi-IN" else "Got it, skipped that!"
+                record_turn("user", clean, intent="followup_cancel")
+                record_turn("assistant", reply_msg, intent="followup_cancel")
+                tts = synthesize_speech(reply_msg, language_code=detected_lang)
+                action_reply = {
+                    "question": clean,
+                    "answer": reply_msg,
+                    "intent": "followup_cancel",
+                    "actions": [],
+                    "today_free_slots": [],
+                    "tomorrow_free_slots": [],
+                    "audio_base64": tts.get("audio_base64"),
+                    "audio_format": tts.get("format", "mp3"),
+                }
+            elif f_action == "provide_phone":
+                meta = pending_slot.get("meta") or {}
+                cname = str(meta.get("contact_name") or "Contact")
+                upsert_contact(db, name=cname, phone=followup["phone"], relation=str(meta.get("relation") or "family"))
+                action_reply = execute_personal_action(
+                    db=db,
+                    cmd={"intent": "call", "target": cname},
+                    raw_text=f"Call {cname} {followup['phone']}",
+                    language_code=detected_lang,
+                    utterance_id=utterance_id,
+                )
+            elif f_action == "provide_city":
+                meta = pending_slot.get("meta") or {}
+                cat = str(meta.get("category") or "movie_timings")
+                city = followup["city"]
+                base_q = str(pending_slot.get("original_query") or "").strip()
+                merged_q = f"{base_q} in {city}".strip()
+                action_reply = execute_personal_action(
+                    db=db,
+                    cmd={"intent": "universal", "category": cat, "query": merged_q},
+                    raw_text=merged_q,
+                    language_code=detected_lang,
+                    utterance_id=utterance_id,
+                )
+            else:
+                # Re-run combined clarification query as full universal/schedule context
+                combined = f"{pending_slot.get('original_query', '')} — {followup.get('answer', clean)}".strip()
+                action_reply = execute_personal_action(
+                    db=db,
+                    cmd={"intent": "universal", "category": "universal_agent", "query": combined},
+                    raw_text=combined,
+                    language_code=detected_lang,
+                    utterance_id=utterance_id,
+                )
+
+            utt = UtteranceLog(
+                id=utterance_id,
+                timestamp_ist=now_iso,
+                source_type=source_type,
+                stt_engine=stt_engine,
+                detected_lang=detected_lang,
+                transcript_text=clean,
+                audio_purged=audio_purged,
+                classification="question",
+                prism_scores_json=json.dumps({"hard": 1.0, "soft": 0.0, "filler": 0.0}),
+            )
+            db.add(utt)
+            db.commit()
+            db.refresh(utt)
+            return {
+                "utterance": serialize_utterance(utt),
+                "commitments": [],
+                "notes": [],
+                "audio_purged": True,
+                "bytes_saved": 0,
+                "events_emitted": [],
+                "assistant_reply": action_reply,
+            }
+
+    # 1. Fast-path executable Personal Assistant commands (Call Mamma, WhatsApp X, Save Note, Search, Universal)
+    direct_cmd = detect_direct_command(clean)
+    if direct_cmd is not None:
+        clear_pending_slot()
+        utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
+        action_reply = execute_personal_action(
+            db=db,
+            cmd=direct_cmd,
+            raw_text=clean,
+            language_code=detected_lang,
+            utterance_id=utterance_id,
+        )
+        cls_label = "note" if direct_cmd["intent"] == "save_note" else "question"
+        utt = UtteranceLog(
+            id=utterance_id,
+            timestamp_ist=now_iso,
+            source_type=source_type,
+            stt_engine=stt_engine,
+            detected_lang=detected_lang,
+            transcript_text=clean,
+            audio_purged=audio_purged,
+            classification=cls_label,
+            prism_scores_json=json.dumps({"hard": 1.0, "soft": 0.0, "filler": 0.0}),
+        )
+        db.add(utt)
+        db.commit()
+        db.refresh(utt)
+        return {
+            "utterance": serialize_utterance(utt),
+            "commitments": [],
+            "notes": [action_reply["saved_note"]] if action_reply.get("saved_note") else [],
+            "audio_purged": True,
+            "bytes_saved": 0,
+            "events_emitted": [],
+            "assistant_reply": action_reply,
+        }
+
+    # 2. Fast-path Schedule / Upcoming / Time-of-Day Q&A (prevents Hindi/Hinglish questions from being misclassified as filler!)
+    if is_schedule_question(clean):
+        utterance_id = f"utt_{uuid.uuid4().hex[:10]}"
+        qa_reply = answer_schedule_question(db, clean, language_code=detected_lang, speak=True)
+        record_turn("user", clean, intent="schedule_qa")
+        record_turn("assistant", str(qa_reply.get("answer") or ""), intent="schedule_qa")
+        utt = UtteranceLog(
+            id=utterance_id,
+            timestamp_ist=now_iso,
+            source_type=source_type,
+            stt_engine=stt_engine,
+            detected_lang=detected_lang,
+            transcript_text=clean,
+            audio_purged=audio_purged,
+            classification="question",
+            prism_scores_json=json.dumps({"hard": 0.0, "soft": 0.0, "filler": 0.0}),
+        )
+        db.add(utt)
+        db.commit()
+        db.refresh(utt)
+        return {
+            "utterance": serialize_utterance(utt),
+            "commitments": [],
+            "notes": [],
+            "audio_purged": True,
+            "bytes_saved": 0,
+            "events_emitted": [],
+            "assistant_reply": qa_reply,
+        }
 
     open_rows = (
         db.query(Commitment)
@@ -291,28 +551,8 @@ def process_utterance(
     )
     open_dicts = [serialize_commitment(c) for c in open_rows]
 
-    # Pull rolling last 3 minutes of utterances (up to 4 turns, 900 chars) so timings
-    # mentioned earlier in a multi-person chat aren't lost across chunk boundaries.
-    recent_context = ""
-    if use_recent_context:
-        recent_rows = (
-            db.query(UtteranceLog)
-            .order_by(UtteranceLog.timestamp_ist.desc())
-            .limit(4)
-            .all()
-        )
-        kept_lines: List[str] = []
-        now_dt = datetime.fromisoformat(now_iso)
-        for u in reversed(recent_rows):
-            try:
-                age_sec = (now_dt - datetime.fromisoformat(u.timestamp_ist)).total_seconds()
-                if 0 <= age_sec <= 180 and (u.transcript_text or "").strip():
-                    hhmm = u.timestamp_ist[11:16] if len(u.timestamp_ist) >= 16 else ""
-                    kept_lines.append(f"[{hhmm}] {(u.transcript_text or '').strip()[:220]}")
-            except PARSE_ERRORS:
-                continue
-        if kept_lines:
-            recent_context = "\n".join(kept_lines)[-900:]
+    # Full day context snapshot (tasks, overlaps, completed, notes, contacts + multi-turn dialogue!)
+    recent_context = build_day_context(db) if use_recent_context else ""
 
     extraction = extract_commitments(clean, now_iso, open_dicts, recent_context=recent_context)
     if isinstance(extraction, dict):
@@ -343,17 +583,13 @@ def process_utterance(
         ncontent = str((n or {}).get("content") or "").strip()
         if not ntitle and not ncontent:
             continue
-        note_row = Note(
-            id=f"note_{uuid.uuid4().hex[:10]}",
-            utterance_id=utterance_id,
+        note_row = save_note_dedup(
+            db=db,
             title=ntitle or ncontent[:60],
             content=ncontent or ntitle,
             category=str((n or {}).get("category") or "general"),
-            created_at=now_iso,
+            utterance_id=utterance_id,
         )
-        db.add(note_row)
-        db.commit()
-        db.refresh(note_row)
         saved_notes.append(
             {
                 "id": note_row.id,
@@ -415,7 +651,18 @@ def process_utterance(
         }
 
     # Personal Assistant mode: ONLY answer aloud if user actively addressed Pakka or typed directly
-    if conv_type == "question" and not extracted and addressed:
+    is_upcoming_q = bool(
+        re.search(
+            r"(?:what\s+is|what'?s)\s+(?:upcoming|next)|upcoming\s+(?:event|task|schedule|plan)|"
+            r"(?:mera|meri|aaj|kal)\s+(?:next|agla|agli)|(?:next|agla|agli)\s+(?:kya|kaam|event|schedule)|"
+            r"(?:subah|dopahar|shaam|raat|morning|afternoon|evening|tonight|night|सुबह|दोपहर|शाम|रात)"
+            r"\s+(?:ko|mein|me|को|में)?\s*(?:kya|koi)\s*(?:kaam|hai|scheduled|plan|karna|काम|है|प्लान)|"
+            r"what(?:'s|\s+do\s+i\s+have)\s+(?:this\s+|tomorrow\s+)?(?:morning|afternoon|evening|tonight|night)",
+            clean,
+            re.IGNORECASE,
+        )
+    )
+    if (conv_type == "question" or is_upcoming_q) and not extracted and addressed:
         assistant_reply = answer_schedule_question(db, clean, language_code=detected_lang, speak=True)
         utt = UtteranceLog(
             id=utterance_id,
@@ -587,6 +834,22 @@ def process_utterance(
             if cls == "filler":
                 continue
 
+            # Deduplicate repeated identical promises (never schedule the same thing 3 times!)
+            dup = _find_duplicate_commitment(db, title, direction, due_iso)
+            if dup is not None:
+                if due_iso and (not dup.due_iso or "T00:00:00" in dup.due_iso) and "T00:00:00" not in due_iso:
+                    dup.due_iso = due_iso
+                    links = build_calendar_and_wa_links(
+                        dup.title, dup.counterparty, dup.direction, dup.due_iso, dup.cowork_draft_text or dup.title
+                    )
+                    dup.gcal_url = links["gcal_url"]
+                    dup.whatsapp_url = links["whatsapp_url"]
+                    dup.ics_payload = links["ics_payload"]
+                    db.commit()
+                    db.refresh(dup)
+                created_or_updated.append(dup)
+                continue
+
             # Deterministic collision check only — never trust LLM-guessed collision IDs
             collision_id = _detect_collision(db, due_iso)
 
@@ -687,9 +950,18 @@ def process_utterance(
                 row.utterance_id = utterance_id
         db.commit()
 
-    # No unsolicited "kab aur kaha?" interruptions!
-    # Unscheduled tomorrow items are quietly saved and surfaced during the 9 PM End-of-Day Debrief.
-    if clarification_q and addressed and source_type == "manual_text":
+    # Speak clarification follow-ups aloud when actively talking to Pakka (both mic & typed text!),
+    # and remember the pending clarification slot so the next short reply completes it smoothly!
+    # Passive room chatter never enters here because `addressed` is False.
+    if clarification_q and addressed and source_type in ("manual_text", "ambient_mic"):
+        set_pending_slot(
+            slot_type="clarification",
+            original_query=clean,
+            original_intent="clarification",
+            prompt_text=clarification_q,
+        )
+        record_turn("user", clean, intent="clarification")
+        record_turn("assistant", clarification_q, intent="clarification")
         tts = synthesize_speech(clarification_q, language_code=detected_lang)
         assistant_reply = {
             "question": clean,
@@ -699,6 +971,10 @@ def process_utterance(
             "audio_base64": tts.get("audio_base64"),
             "audio_format": tts.get("format", "mp3"),
         }
+    else:
+        if created_or_updated:
+            clear_pending_slot()
+        record_turn("user", clean, intent=best_classification)
 
     return {
         "utterance": serialize_utterance(utt),
