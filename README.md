@@ -27,7 +27,7 @@
   <img alt="Indian Languages" src="https://img.shields.io/badge/Indian_Languages-10_%2B_English-18181B" />
   <img alt="Prism Eval" src="https://img.shields.io/badge/Prism_Eval-95.2%25_(0%2F20_false_pos)-10B981" />
   <img alt="Audio Privacy" src="https://img.shields.io/badge/Audio_Saved-0_bytes_(RAM_only)-18181B" />
-  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-154_passing-10B981" />
+  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-188_passing-10B981" />
 </p>
 
 > **One promise:** Pakka removes starting friction without making you passive — it never auto-sends messages, never moves money, and never interrupts family conversations unless you address it.
@@ -141,32 +141,75 @@ Every core model, speech, translation, agent, and verification step runs on Sarv
 
 ---
 
+## Chain-of-Thought Evolution & Self-Designing Tool Forge
+
+Early versions of Pakka relied on static keyword rules and regex triggers to spot promises, questions, or follow-ups — which broke whenever someone spoke naturally in messy Hindi, Hinglish, or regional speech. **Pakka now runs on a single unified `Sarvam 105B` Chain-of-Thought (CoT) Shadow Brain** ([`brain_agent.py`](backend/services/brain_agent.py)) that reasons over your entire day before acting:
+
+| Evolution Step | Before (Static Rules) | Now (CoT Shadow Brain) |
+| --- | --- | --- |
+| **Understanding intent** | Required exact catch-phrases | Reasons over true meaning — even recovers heavy STT typos (*"Rangers Doon State"* → *Avengers Doomsday*, *"go out"* → *GoSome*) |
+| **When to speak** | Binary wake-word check | Classifies **`social_scene`** (`talking_to_pakka`, `followup_reply`, `phone_call`, `family_chat`, `thinking_aloud`, `media_playback`, `quiet_solo`) and chooses **`speak`** (`conf >= 0.65`), **`whisper_ui_only`** (silent UI note), or **`silent_shadow`** (0 audio, quiet logging) |
+| **Tone & politeness** | One fixed phrasing | Detects emotional `tone` (`stressed`, `urgent`, `tired`, `procrastinating`, `casual`, `reflective`) and always replies respectfully (`आप` / `aap`, `कीजिए` / `kijiye`) |
+| **Language & script** | Mixed default replies | Mirrors exact spoken language & script (Devanagari Hindi, Roman Hinglish, English, or 10 Indian languages via `Mayura` + `Bulbul v3`) |
+| **Duration & overlaps** | Fixed `60 min` blocks | Multi-hour ranges (`"11 से 2 बजे तक shopping"`) store **one** `180 min` block (`end_iso` + `duration_minutes`) with true **interval overlap** checks and `.ics`/GCal end times |
+| **Multi-turn memory** | Forgot prior turn | Tracks 3-minute pending slots (`city`, `phone`, `time`, `clarification`), rolling room flow, completed tasks, notes, and both sides of recent turns in `build_day_context()` |
+| **Voice check-offs** | Button tap only | Saying you finished one or more tasks checks them off directly in SQLite (`COMMITMENT_COMPLETED`) and updates your Promise Score |
+| **Self-authored tools** | Fixed built-in actions | **AST-sandboxed Tool Forge** ([`tool_forge.py`](backend/services/tool_forge.py)) lets Pakka write, store, and reuse its own Python tools & `https://` launchers when a helper is missing |
+| **Transparency** | Black-box output | Collapsible **`How Pakka reasoned`** panel + tone, language, room-scene, and `Silent note` pills on every card |
+
+### Real Live CoT Trace (`sarvam-105b-conversations`, Warm Latency `322–588 ms`)
+
+- **Stressed Hindi speech** (*"अरे यार बहुत stress हो रहा है, कल interview है Sarvam का"*, **`411 ms`**) → `tone=stressed`, `speak_decision=speak`, proactively invokes `lookup_schedule` + `prep_brief`, and responds calmly in Devanagari Hindi (*"जी… चिंता मत कीजिए, आप अच्छे से कर लेंगे।"*).
+- **Multi-hour Hinglish range** (*"yaar kal 11 se 2 baje tak shopping jaungi"*, **`490 ms`**) → `tone=casual`, `add_commitment(Shopping, 11:00→14:00, 180m)`, replies politely in Roman Hinglish.
+- **Passive family chatter** (*"arre yaar aaj lunch mein bahut mazaa aaya tha ghar pe"*, **`322 ms`**) → `tone=reflective`, `social_scene=family_chat`, **`speak_decision=silent_shadow`** (stays completely quiet — zero Bulbul interruption).
+
+### Self-Designing Tool Forge (AST-Sandboxed)
+
+When removing procrastination friction requires a small helper that doesn't exist yet (splitting a group bill, calculating EMI/GST/discounts, unit conversions, or custom 1-tap `https://` launchers), Pakka Brain can author and save its own reusable tool in the session-scoped `custom_tools` table via **`create_tool`**, **`run_custom_tool`**, and **`delete_custom_tool`** (REST API: `GET/POST /api/tools`, `POST /api/tools/{id}/run`, `DELETE /api/tools/{id}`).
+
+- **Security boundary:** Every Python tool is **AST-validated** before saving or executing — `os`, `sys`, `subprocess`, `socket`, `open()`, `eval()`, `exec()`, `getattr()`, dunder traversal (`__class__`), and arbitrary imports are strictly blocked. Only pure math/logic stdlib modules (`math`, `datetime`, `re`, `json`, `statistics`, `decimal`, `fractions`) or `https://` URL templates are permitted.
+- **Visible & inspectable:** Every forged tool appears under **Insights → Agent Tool Forge** with its run count, collapsible sandboxed code viewer, and delete control.
+
+---
+
+## Anti-Procrastination Game-Changers & Interactive Experience
+
+- **Mochi Blob Dynamic Hero Stage:** A 60 fps spring-physics 2D companion (`MochiAvatar.tsx`) that reacts to listening, thinking, filler dropped, schedule clashes, `No delay` locks, verified proofs, and cozy night-time debriefs — with a fullscreen **Full Stage** toggle.
+- **7 Habit-Breaking Tools** ([`game_changers.py`](backend/services/game_changers.py)): Private **Promise Score** & Bilateral Trust Memory, **Excuses Mirror** (categorized deferral patterns in the 9 PM debrief), **Proof-to-Unlock** (`Document AI` + `Sarvam Prism` verification), **Morning 3-Promise Cap** triage (`Pick Top 3`), **One-Tap Voice Note MP3** (`Mayura` + `Bulbul v3`), **Live Free-Gap Matcher**, and **Loop in a Friend / 5-Min Body-Doubling** check-ins.
+- **Virtual IST Test Clock & `Clear All`:** Shift simulated time inside Pakka (`+15 min`, `+1 hr`, `5:45 PM T-15`, `9:00 PM Debrief`, `Tmrw 9:45 AM`) with a live amber banner across Header, Calendar's moving red line, `Overdue` badges, and Mochi's night mode — then snap back with **Sync Real Time**.
+- **Voice Latency & Action Optimization:** 300-second search cache (`0 ms` repeats), `1.8s` RSS cap (skips slow web fetches on instant deep-link lookups), `model`-pinned `Sarvam 105B` CoT in a single turn, concise `<= 135 char` Bulbul speech trimming (cuts TTS wait ~2×), and proactive browser audio unlocking so spoken replies play reliably without silence.
+
+---
+
 ## Architecture
 
 ```mermaid
 flowchart LR
-  U([You · Mic / Text / PDF]) --> W[Pakka Web UI<br/>Echo-safe VAD · 1.5s RAM buffer]
+  U([You · Mic / Text / PDF]) --> W[Pakka Web UI · Mochi Stage<br/>Echo-safe VAD · 1.5s RAM buffer · Audio unlock]
   W --> API[FastAPI Backend<br/>Session-isolated · 0B audio saved · Credit Guard]
   API --> IN[Saaras v4 Auto · Dictate · Document AI]
-  IN --> LLM[Sarvam 105B<br/>Numbered turns · 3-min window]
-  LLM --> PRISM[Sarvam Prism<br/>74 ms median Sincerity & Deferral Gates]
-  PRISM --> DET{{Deterministic Python<br/>Indian time slots · 45m collisions<br/>No-delay lock · Translation number check}}
+  IN --> BRAIN[Sarvam 105B CoT Shadow Brain<br/>Tone · Social Scene · Full-Day Context]
+  BRAIN --> GATE{{Ambient Speak Gate<br/>speak >= 0.65 · whisper_ui_only · silent_shadow}}
+  GATE --> PRISM[Sarvam Prism<br/>74 ms median Sincerity & Deferral Gates]
+  PRISM --> DET{{Deterministic Python<br/>Indian time slots · True interval overlaps<br/>No-delay lock · Translation number check}}
+  DET --> FORGE[Self-Designing Tool Forge<br/>AST-sandboxed Python · URL templates]
   DET --> COWORK[Cowork Agent & MCP<br/>First-mile drafts · Safe UPI intent]
-  DET --> VOICE[Bulbul v3 · Content Studio<br/>Sanitized MP3 replies · 9 PM debrief]
+  DET --> VOICE[Bulbul v3 · Content Studio<br/>Polite MP3 replies · 9 PM debrief]
   W <-->|60s Circuit Breaker| SAMVAAD[Voice Agents · Samvaad<br/>WS /ws/voice-agent]
   PRISM -.->|Speed Race| TF[Token Factory<br/>Qwen · Gemma · DeepSeek]
 ```
 
-- **Plain code enforces all rules:** Dates, Indian time-of-day slots (`subah` `09:00`, `dopahar` `14:00`, `shaam` `18:00`, `raat`/`dinner` `21:00`, explicit clock always wins), 45-minute collision detection, `No delay` protection, subject-match merge guards, translation number checks, and TTS sanitization run strictly in Python.
+- **Plain code enforces all rules:** Dates, Indian time-of-day slots (`subah` `09:00`, `dopahar` `14:00`, `shaam` `18:00`, `raat`/`dinner` `21:00`, explicit clock always wins), multi-hour ranges & true interval overlap detection, `No delay` protection, subject-match merge guards, translation number checks, AST tool sandboxing, and TTS sanitization run strictly in Python.
 - **Privacy & safety by default:** 0 bytes of audio written to disk; per-browser `localStorage` session isolation (`X-Pakka-Session`); per-IP rate limiting (`20/min`) and daily cap (`200/day`); no auto-send or auto-pay.
 
 ---
 
 ## Also Included
 
-- **Action Prep & Interview Briefs:** Direct requests (*"Prepare an interview prep doc for Razorpay"* or Hinglish *"मुझे analysis group के associate role का job interview में help कर दो prepare करने के लिए"*) run **live web research** (Google News RSS `en-IN` + fallback) and generate a downloadable `.md` brief with real source links.
+- **Action Prep & Interview Briefs:** Direct requests (*"Prepare an interview prep doc for Razorpay"* or Hinglish *"मुझे analysis group के associate role का job interview में help कर दो prepare करने के लिए"*) run cached **live web research** (Google News RSS `en-IN`, `1.8s` timeout) and generate a downloadable `.md` brief with real source links.
 - **Read-Only Email Auto-Schedule:** Scans Gmail IMAP (or built-in sample inbox), drops promotional newsletters, and schedules real bills & deadlines.
-- **Automatic Saved Notes:** Important non-schedule facts (Wi-Fi passwords, preferences, references) save quietly under **Saved Notes**.
+- **Automatic Saved Notes:** Important non-schedule facts (Wi-Fi passwords, preferences, references) save quietly (deduplicated) under **Saved Notes**.
+- **Calendar Time-of-Day Categories & Quick Actions:** `Morning · Subah`, `Afternoon · Dopahar`, `Evening · Shaam`, and `Night · Raat` buckets above the hourly overlap grid, plus 1-tap `tel:` / WhatsApp staging for saved contacts (Indian family alias groups like `Mamma`/`Mumma`/`मम्मी`) and live India-first deep links (`BookMyShow`, `District`, `Google Flights`, `IRCTC`, `Google Maps`, `Zomato`, `Swiggy`, `Amazon`, `Flipkart`).
 - **Tomorrow Review in 9 PM Debrief:** Unscheduled tomorrow items surface cleanly under *`5. Tomorrow — Needs a Time Slot`* instead of interrupting your day.
 
 ---
@@ -194,7 +237,7 @@ npm run dev -- --port 5199
 # Open http://localhost:5199 (Swagger API docs: http://localhost:8765/docs)
 
 # Verification commands
-python -m unittest discover -s tests -v         # 154 offline unit & API tests
+python -m unittest discover -s tests -v         # 188 offline unit & API tests
 python evals/run_eval.py --saved                 # Re-score 42-case eval + 5-lang audio (0 credits)
 python scripts/audit_score.py                    # Local Sarvam-powered rubric self-audit
 python cowork/pakka_agent.py "Pay BESCOM bill Rs 2450 by tomorrow 6 PM IST"
