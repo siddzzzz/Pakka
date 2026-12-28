@@ -32,6 +32,7 @@ def create_custom_tool(payload: Dict[str, Any], db: Session = Depends(get_db)):
         parameters=payload.get("parameters") if isinstance(payload.get("parameters"), dict) else {},
         code=str(payload.get("code") or ""),
         url_template=str(payload.get("url_template") or ""),
+        trigger_event=str(payload.get("trigger_event") or "manual"),
     )
     if err or row is None:
         raise HTTPException(status_code=400, detail=err or "Invalid tool definition")

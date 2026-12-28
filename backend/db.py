@@ -138,6 +138,11 @@ class Commitment(Base):
     proof_verified = Column(Boolean, default=False, nullable=False)
     accountability_friend = Column(String, nullable=True)
     completed_at = Column(String, nullable=True)
+    subtasks_json = Column(Text, default="[]", nullable=True)
+    recurrence_rule = Column(String, nullable=True)  # 'daily' | 'weekdays' | 'weekly' | 'monthly'
+    streak_count = Column(Integer, default=0, nullable=False)
+    pact_code = Column(String, nullable=True, index=True)
+    external_uid = Column(String, nullable=True, index=True)
     collision_with_id = Column(String, nullable=True)
     cowork_draft_text = Column(Text, nullable=True)
     cowork_draft_localized = Column(Text, nullable=True)
@@ -226,13 +231,27 @@ class CustomTool(Base):
     parameters_schema_json = Column(Text, default="{}")
     code = Column(Text, default="")
     url_template = Column(Text, default="")
+    trigger_event = Column(String, default="manual", nullable=False)  # 'manual' | 'on_defer' | 'on_complete' | 'on_morning'
     usage_count = Column(Integer, default=0, nullable=False)
     last_error = Column(Text, nullable=True)
     created_at = Column(String, nullable=False)
     updated_at = Column(String, nullable=False)
 
 
-_SCOPED_MODELS = (UtteranceLog, Commitment, DailySummary, Note, IfThenRule, Contact, CustomTool)
+class CalendarFeed(Base):
+    """Read-only external .ics calendar feed (Google/Outlook/College) for overlap detection."""
+    __tablename__ = "calendar_feeds"
+
+    id = Column(String, primary_key=True)
+    session_id = Column(String, nullable=False, default="default", index=True)
+    name = Column(String, nullable=False)
+    url = Column(Text, nullable=True)
+    last_synced_at = Column(String, nullable=True)
+    event_count = Column(Integer, default=0, nullable=False)
+    created_at = Column(String, nullable=False)
+
+
+_SCOPED_MODELS = (UtteranceLog, Commitment, DailySummary, Note, IfThenRule, Contact, CustomTool, CalendarFeed)
 
 
 @event.listens_for(OrmSession, "before_flush")
@@ -277,6 +296,7 @@ def reset_session_data(db: OrmSession, session_id: str | None = None) -> dict:
     r_del = db.query(IfThenRule).filter(IfThenRule.session_id == sid).delete(synchronize_session=False)
     ct_del = db.query(Contact).filter(Contact.session_id == sid).delete(synchronize_session=False)
     tl_del = db.query(CustomTool).filter(CustomTool.session_id == sid).delete(synchronize_session=False)
+    cf_del = db.query(CalendarFeed).filter(CalendarFeed.session_id == sid).delete(synchronize_session=False)
     db.commit()
     return {
         "session_id": sid,
@@ -288,6 +308,7 @@ def reset_session_data(db: OrmSession, session_id: str | None = None) -> dict:
             "rules": int(r_del or 0),
             "contacts": int(ct_del or 0),
             "custom_tools": int(tl_del or 0),
+            "calendar_feeds": int(cf_del or 0),
         },
     }
 
@@ -297,7 +318,16 @@ def _ensure_session_id_columns() -> None:
     inspector = inspect(engine)
     existing_tables = set(inspector.get_table_names())
     with engine.begin() as conn:
-        for table_name in ("utterance_logs", "commitments", "daily_summaries", "notes", "if_then_rules", "contacts", "custom_tools"):
+        for table_name in (
+            "utterance_logs",
+            "commitments",
+            "daily_summaries",
+            "notes",
+            "if_then_rules",
+            "contacts",
+            "custom_tools",
+            "calendar_feeds",
+        ):
             if table_name not in existing_tables:
                 continue
             cols = {col["name"] for col in inspector.get_columns(table_name)}
@@ -317,6 +347,9 @@ def _ensure_session_id_columns() -> None:
                 ):
                     if col_name not in cols:
                         conn.execute(text(f"ALTER TABLE utterance_logs ADD COLUMN {col_name} {col_def}"))
+            if table_name == "custom_tools":
+                if "trigger_event" not in cols:
+                    conn.execute(text("ALTER TABLE custom_tools ADD COLUMN trigger_event VARCHAR NOT NULL DEFAULT 'manual'"))
             if table_name == "commitments":
                 extra_cols = (
                     ("deferral_history_json", "TEXT DEFAULT '[]'"),
@@ -326,10 +359,17 @@ def _ensure_session_id_columns() -> None:
                     ("completed_at", "VARCHAR"),
                     ("end_iso", "VARCHAR"),
                     ("duration_minutes", "INTEGER NOT NULL DEFAULT 60"),
+                    ("subtasks_json", "TEXT DEFAULT '[]'"),
+                    ("recurrence_rule", "VARCHAR"),
+                    ("streak_count", "INTEGER NOT NULL DEFAULT 0"),
+                    ("pact_code", "VARCHAR"),
+                    ("external_uid", "VARCHAR"),
                 )
                 for col_name, col_def in extra_cols:
                     if col_name not in cols:
                         conn.execute(text(f"ALTER TABLE commitments ADD COLUMN {col_name} {col_def}"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_commitments_pact_code ON commitments (pact_code)"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_commitments_external_uid ON commitments (external_uid)"))
 
 
 def init_db() -> None:

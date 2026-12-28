@@ -4,6 +4,7 @@ import ast
 import datetime as _dt
 import decimal
 import fractions
+import inspect
 import json
 import math
 import re
@@ -14,7 +15,9 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from backend.db import CustomTool, now_ist_iso
+from backend.db import Commitment, CustomTool, now_ist, now_ist_iso
+
+_VALID_TRIGGERS = {"manual", "on_defer", "on_complete", "on_morning"}
 
 _ALLOWED_IMPORTS = {
     "math",
@@ -156,6 +159,7 @@ def serialize_custom_tool(t: CustomTool) -> Dict[str, Any]:
         "parameters": schema,
         "code": t.code or "",
         "url_template": t.url_template or "",
+        "trigger_event": getattr(t, "trigger_event", "manual") or "manual",
         "usage_count": int(t.usage_count or 0),
         "last_error": t.last_error,
         "created_at": t.created_at,
@@ -171,6 +175,7 @@ def upsert_custom_tool(
     parameters: Optional[Dict[str, Any]] = None,
     code: str = "",
     url_template: str = "",
+    trigger_event: str = "manual",
 ) -> tuple[Optional[CustomTool], Optional[str]]:
     clean_name = _safe_name(name)
     if not clean_name or not _NAME_RE.match(clean_name):
@@ -180,6 +185,7 @@ def upsert_custom_tool(
         return None, "Tool description is required."
 
     kind = "url_template" if tool_kind == "url_template" else "python_sandbox"
+    trig = trigger_event if trigger_event in _VALID_TRIGGERS else "manual"
     if kind == "python_sandbox":
         ok, msg = validate_sandbox_code(code)
         if not ok:
@@ -198,6 +204,7 @@ def upsert_custom_tool(
         existing.parameters_schema_json = schema_json
         existing.code = code.strip() if kind == "python_sandbox" else ""
         existing.url_template = url_template.strip() if kind == "url_template" else ""
+        existing.trigger_event = trig
         existing.last_error = None
         existing.updated_at = ts
         db.commit()
@@ -212,6 +219,7 @@ def upsert_custom_tool(
         parameters_schema_json=schema_json,
         code=code.strip() if kind == "python_sandbox" else "",
         url_template=url_template.strip() if kind == "url_template" else "",
+        trigger_event=trig,
         usage_count=0,
         last_error=None,
         created_at=ts,
@@ -249,12 +257,59 @@ def _safe_import(name: str, *_args: Any, **_kwargs: Any) -> Any:
     return mod_map[root]
 
 
+def _build_readonly_tool_context(db: Session) -> Dict[str, Any]:
+    """Safe read-only snapshot passed to Tool Forge v2 tools accepting `def run(args, ctx):`."""
+    now = now_ist()
+    today_key = now.strftime("%Y-%m-%d")
+    rows = db.query(Commitment).all()
+    today_tasks: List[Dict[str, Any]] = []
+    overdue_count = 0
+    completed_today = 0
+    open_count = 0
+    for c in rows:
+        if c.status == "completed":
+            if (c.completed_at or c.created_at or "")[:10] == today_key:
+                completed_today += 1
+            continue
+        if c.status in ("scheduled", "circuit_broken", "soft_maybe"):
+            open_count += 1
+            due_str = c.due_iso or ""
+            is_today = due_str[:10] == today_key or not due_str
+            if is_today:
+                today_tasks.append(
+                    {
+                        "title": c.title,
+                        "status": c.status,
+                        "direction": c.direction,
+                        "due_iso": c.due_iso,
+                        "duration_minutes": int(getattr(c, "duration_minutes", 60) or 60),
+                        "deferral_count": int(c.deferral_count or 0),
+                    }
+                )
+            if due_str and "T00:00:00" not in due_str and c.status != "soft_maybe":
+                try:
+                    dt = _dt.datetime.fromisoformat(due_str)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=now.tzinfo)
+                    if dt < now:
+                        overdue_count += 1
+                except ValueError:
+                    pass
+    return {
+        "now_ist": now.isoformat(timespec="seconds"),
+        "today_tasks": today_tasks,
+        "overdue_count": overdue_count,
+        "completed_today": completed_today,
+        "open_count": open_count,
+    }
+
+
 def execute_custom_tool(
     db: Session,
     identifier: str,
     args: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Safely execute a forged tool inside the AST-validated Python sandbox or render a URL template."""
+    """Safely execute a forged tool inside the AST-validated Python sandbox (supports 1-arg `run(args)` & v2 2-arg `run(args, ctx)`)."""
     tool = _find_tool(db, identifier)
     if tool is None:
         return {"ok": False, "error": f"Custom tool '{identifier}' not found."}
@@ -299,7 +354,11 @@ def execute_custom_tool(
         fn = ns.get("run")
         if not callable(fn):
             raise ValueError("`run` is not callable")
-        result = fn(payload)
+        sig = inspect.signature(fn)
+        if len(sig.parameters) >= 2:
+            result = fn(payload, _build_readonly_tool_context(db))
+        else:
+            result = fn(payload)
         tool.usage_count = int(tool.usage_count or 0) + 1
         tool.last_error = None
         tool.updated_at = now_ist_iso()
@@ -320,13 +379,30 @@ def delete_custom_tool(db: Session, identifier: str) -> bool:
     return True
 
 
+def run_triggered_tools(
+    db: Session,
+    trigger_event: str,
+    event_payload: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Run any custom tools subscribed to `on_defer`, `on_complete`, or `on_morning`."""
+    if trigger_event not in _VALID_TRIGGERS or trigger_event == "manual":
+        return []
+    rows = db.query(CustomTool).filter(CustomTool.trigger_event == trigger_event).all()
+    results: List[Dict[str, Any]] = []
+    for row in rows:
+        res = execute_custom_tool(db, row.id, event_payload or {})
+        results.append(res)
+    return results
+
+
 def format_custom_tools_for_prompt(db: Session, limit: int = 15) -> str:
     rows = db.query(CustomTool).order_by(CustomTool.usage_count.desc(), CustomTool.created_at.desc()).limit(limit).all()
     if not rows:
         return "(No custom tools forged yet — you may create one with `create_tool` whenever helpful!)"
     out = []
     for t in rows:
+        trig = getattr(t, "trigger_event", "manual") or "manual"
         out.append(
-            f"- {t.name} ({t.tool_kind}, used {t.usage_count}x): {t.description} | params={t.parameters_schema_json or '{}'}"
+            f"- {t.name} ({t.tool_kind}, trigger={trig}, used {t.usage_count}x): {t.description} | params={t.parameters_schema_json or '{}'}"
         )
     return "\n".join(out)

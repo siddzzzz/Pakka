@@ -47,8 +47,11 @@ from backend.schemas import (
     VerifyRequest,
 )
 from backend.routers import contacts as contacts_router
+from backend.routers import execution as execution_router
 from backend.routers import game_changers as game_changers_router
 from backend.routers import tools as tools_router
+from backend.services.execution_engine import spawn_next_recurrence
+from backend.services.tool_forge import run_triggered_tools
 from backend.services.action_agent_service import research_and_prepare_task
 from backend.services.assistant_actions import serialize_contact, upsert_contact
 from backend.services.assistant_service import answer_schedule_question, resolve_commitment_conflict
@@ -476,6 +479,7 @@ async def ingest_document(
 
 
 app.include_router(contacts_router.router)
+app.include_router(execution_router.router)
 app.include_router(tools_router.router)
 app.include_router(game_changers_router.router)
 
@@ -533,7 +537,14 @@ def complete_commitment(commitment_id: str, db: Session = Depends(get_db)):
     c.completed_at = now_ist_iso()
     db.commit()
     db.refresh(c)
-    return serialize_commitment(c)
+    nxt = spawn_next_recurrence(db, c)
+    triggered = run_triggered_tools(db, "on_complete", {"title": c.title, "commitment_id": c.id})
+    out = serialize_commitment(c)
+    if nxt is not None:
+        out["next_recurrence"] = serialize_commitment(nxt)
+    if triggered:
+        out["triggered_tools"] = triggered
+    return out
 
 
 @app.post("/api/commitments/{commitment_id}/defer")
@@ -542,46 +553,32 @@ async def defer_commitment(commitment_id: str, payload: DeferRequest, db: Sessio
     if not c:
         raise HTTPException(status_code=404, detail="Commitment not found")
 
-    # Record every excuse for the Excuses Mirror pattern breaker
-    record_deferral_reason(c, payload.reason)
+    from backend.services.execution_engine import apply_reschedule_guard
 
-    # Anti-laziness rule: important/protected commitments (tuition, exams, interviews, doctor, deadlines)
-    # cannot be delayed even once — immediately trigger the 60s reset!
-    if is_protected_commitment(c.title):
-        c.deferral_count = max(2, int(c.deferral_count or 0) + 1)
-        c.deferral_risk_prob = 0.99
-        c.status = "circuit_broken"
-        db.commit()
-        db.refresh(c)
-        serialized = serialize_commitment(c)
-        msg = f"Nahi yaar, '{c.title}' important hai — isko delay nahi kar sakte! Abhi 60 seconds mein shuru karo."
-        await ws_manager.broadcast({"type": "CIRCUIT_BREAKER_TRIGGERED", "commitment": serialized, "spoken_alert": msg})
-        return {
-            "commitment": serialized,
-            "circuit_breaker_triggered": True,
-            "protected_blocked": True,
-            "message": msg,
-            "deferral_risk_prob": 0.99,
-        }
-
-    c.deferral_count = int(c.deferral_count or 0) + 1
-    if payload.new_due_iso:
+    guard = apply_reschedule_guard(c, payload.new_due_iso, payload.reason, force_defer=True)
+    if guard["allowed"] and payload.new_due_iso:
         c.due_iso = payload.new_due_iso
-    risk = evaluate_deferral_risk(c.title, c.deferral_count, payload.reason)
-    c.deferral_risk_prob = risk["procrastination_loop"]
-    triggered = risk["trigger_circuit_breaker"]
-    if triggered:
-        c.status = "circuit_broken"
     db.commit()
     db.refresh(c)
+    triggered = guard["circuit_breaker_triggered"]
+    triggered_tools = []
+    if not guard["protected_blocked"]:
+        triggered_tools = run_triggered_tools(
+            db, "on_defer", {"title": c.title, "reason": payload.reason, "deferral_count": int(c.deferral_count or 0)}
+        )
     serialized = serialize_commitment(c)
     if triggered:
-        await ws_manager.broadcast({"type": "CIRCUIT_BREAKER_TRIGGERED", "commitment": serialized})
+        ws_payload = {"type": "CIRCUIT_BREAKER_TRIGGERED", "commitment": serialized}
+        if guard["message"]:
+            ws_payload["spoken_alert"] = guard["message"]
+        await ws_manager.broadcast(ws_payload)
     return {
         "commitment": serialized,
         "circuit_breaker_triggered": triggered,
-        "protected_blocked": False,
-        "deferral_risk_prob": risk["procrastination_loop"],
+        "protected_blocked": guard["protected_blocked"],
+        "message": guard["message"],
+        "deferral_risk_prob": guard["deferral_risk_prob"],
+        "triggered_tools": triggered_tools,
     }
 
 

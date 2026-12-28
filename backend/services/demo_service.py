@@ -498,12 +498,100 @@ def load_instant_demo(db: Session, reset_first: bool = True) -> Dict[str, Any]:
                 "    return {'focus_blocks': sprints, 'block_min': 25, 'break_min': 5, 'first_step': 'Open doc & write 2 lines'}\n"
             ),
             url_template="",
+            trigger_event="manual",
             usage_count=2,
             last_error=None,
             created_at=now_iso,
             updated_at=now_iso,
         )
     )
+    # Tool Forge v2: context-aware tool reading today's real task snapshot + triggered on defer
+    db.add(
+        CustomTool(
+            id=f"ct_{uuid.uuid4().hex[:10]}",
+            session_id=sid,
+            name="daily_focus_plan",
+            description="Reads today's live tasks & overdue count to pick the single smallest win",
+            tool_kind="python_sandbox",
+            parameters_schema_json=json.dumps({}),
+            code=(
+                "def run(args, ctx):\n"
+                "    tasks = ctx.get('today_tasks', [])\n"
+                "    overdue = ctx.get('overdue_count', 0)\n"
+                "    first = tasks[0]['title'] if tasks else 'Rest & plan tomorrow'\n"
+                "    return {'open_today': len(tasks), 'overdue': overdue, 'start_with': first}\n"
+            ),
+            url_template="",
+            trigger_event="on_defer",
+            usage_count=4,
+            last_error=None,
+            created_at=now_iso,
+            updated_at=now_iso,
+        )
+    )
+
+    # Seed recurring daily habit with micro-steps & 4-day streak
+    dsa_links = build_calendar_and_wa_links(
+        "30-min DSA practice", "Self", "outbound", f"{today}T09:30:00+05:30", "Daily habit — 1 problem, no perfectionism", duration_minutes=30
+    )
+    db.add(
+        Commitment(
+            id=f"cmt_{uuid.uuid4().hex[:10]}",
+            session_id=sid,
+            utterance_id=None,
+            title="30-min DSA practice",
+            direction="outbound",
+            counterparty="Self",
+            due_iso=f"{today}T09:30:00+05:30",
+            end_iso=f"{today}T10:00:00+05:30",
+            duration_minutes=30,
+            status="scheduled",
+            sincerity_prob=0.95,
+            deferral_count=0,
+            deferral_risk_prob=0.05,
+            recurrence_rule="daily",
+            streak_count=4,
+            subtasks_json=json.dumps([
+                {"id": "st_dsa_1", "text": "Open LeetCode & pick 1 medium array problem", "minutes": 2, "done": True},
+                {"id": "st_dsa_2", "text": "Write brute-force approach on paper in 5 min", "minutes": 5, "done": False},
+                {"id": "st_dsa_3", "text": "Code & submit clean O(n) solution", "minutes": 18, "done": False},
+            ]),
+            cowork_draft_text="Daily 30-min DSA habit (4-day streak!). Just start step 1.",
+            gcal_url=dsa_links["gcal_url"],
+            whatsapp_url=dsa_links["whatsapp_url"],
+            ics_payload=dsa_links["ics_payload"],
+            reminder_sent=False,
+            created_at=now_iso,
+        )
+    )
+
+    # Seed strong morning wins + late-night deferrals so Chronotype Heatmap & Predictive Blocker activate right away!
+    for offset, hr, title, status, defs in (
+        (3, 9, "Morning standup notes", "completed", 0),
+        (2, 10, "Review PR #42 comments", "completed", 0),
+        (1, 22, "Clean up cloud bills sheet", "scheduled", 2),
+        (2, 21, "Refactor auth helper notes", "scheduled", 2),
+    ):
+        d_str = (base - timedelta(days=offset)).strftime("%Y-%m-%d")
+        db.add(
+            Commitment(
+                id=f"cmt_{uuid.uuid4().hex[:10]}",
+                session_id=sid,
+                utterance_id=None,
+                title=title,
+                direction="outbound",
+                counterparty="Self",
+                due_iso=f"{d_str}T{hr:02d}:00:00+05:30",
+                end_iso=f"{d_str}T{(hr + 1) % 24:02d}:00:00+05:30",
+                duration_minutes=60,
+                status=status,
+                completed_at=f"{d_str}T{hr:02d}:45:00+05:30" if status == "completed" else None,
+                sincerity_prob=0.90,
+                deferral_count=defs,
+                deferral_risk_prob=0.75 if defs >= 2 else 0.05,
+                created_at=f"{d_str}T08:00:00+05:30",
+            )
+        )
 
     db.commit()
 
