@@ -157,6 +157,52 @@ class TestBrainShadowAgent(unittest.TestCase):
         self.assertEqual(len(out["notes"]), 1)
         self.assertEqual(out["classification"], "note")
 
+    def test_lookup_schedule_overrides_stalling_reply_and_reports_empty_day(self) -> None:
+        from datetime import timedelta
+        from backend.db import now_ist
+
+        # 1. Empty tomorrow -> MUST NOT say "मैं देख लेता हूँ", MUST say nothing is scheduled!
+        stalling_plan = {
+            "thought": "User asked for tomorrow's schedule; calling lookup_schedule.",
+            "tone": "neutral",
+            "social_scene": "talking_to_pakka",
+            "speak_decision": "speak",
+            "speak_confidence": 0.95,
+            "addressed": True,
+            "should_speak": True,
+            "tool_calls": [{"tool": "lookup_schedule", "args": {"scope": "tomorrow"}}],
+            "reply": "जी, मैं कल का शेड्यूल देख लेता हूँ।",
+            "pending_slot": None,
+        }
+        tok = current_session_id.set(self.sid)
+        db = SessionLocal()
+        try:
+            with (
+                patch.object(settings, "sarvam_api_key", ""),
+                patch("backend.services.brain_agent.synthesize_speech", return_value={"audio_base64": "TTS", "format": "mp3"}),
+            ):
+                out_empty = execute_brain_plan(db, stalling_plan, "कल की मुझे schedule तो बताओ।", "utt_sched_1", "hi-IN")
+            ans_empty = out_empty["assistant_reply"]["answer"]
+            self.assertNotIn("देख लेता हूँ", ans_empty)
+            self.assertIn("scheduled नहीं", ans_empty)
+            self.assertIn("free", ans_empty)
+
+            # 2. Seed real tomorrow task -> MUST list actual title & time!
+            tmrw_iso = (now_ist() + timedelta(days=1)).strftime("%Y-%m-%d") + "T10:00:00+05:30"
+            self._seed_task("cmt_tmrw_teja", "Teja के पास जाना", due_iso=tmrw_iso)
+            with (
+                patch.object(settings, "sarvam_api_key", ""),
+                patch("backend.services.brain_agent.synthesize_speech", return_value={"audio_base64": "TTS", "format": "mp3"}),
+            ):
+                out_busy = execute_brain_plan(db, stalling_plan, "कल की मुझे schedule तो बताओ।", "utt_sched_2", "hi-IN")
+            ans_busy = out_busy["assistant_reply"]["answer"]
+            self.assertNotIn("देख लेता हूँ", ans_busy)
+            self.assertIn("Teja के पास जाना", ans_busy)
+            self.assertIn("10:00 AM", ans_busy)
+        finally:
+            db.close()
+            current_session_id.reset(tok)
+
 
 if __name__ == "__main__":
     unittest.main()

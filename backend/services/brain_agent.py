@@ -233,7 +233,8 @@ def reason_and_plan(
     lang_rule = _detect_reply_language_instruction(text, detected_lang)
 
     system_prompt = (
-        "You are Pakka, an empathetic, razor-sharp personal shadow AI living inside an Indian user's day. "
+        "You are Mochi, the warm, polite companion avatar living inside Pakka (an Indian ambient anti-procrastination app). "
+        "Your name is Mochi (when asked your name or told 'your name is Mochi', happily confirm you are Mochi, your companion in Pakka; respond naturally to both 'Mochi' and 'Pakka'). "
         "Do NOT look for rigid catch-phrases — understand what the person ACTUALLY means, even with heavy Hindi/Hinglish/regional STT typos "
         "(examples: 'Rangers Doon State' = 'Avengers Doomsday', 'go out' = 'GoSome', 'size का rate' = 'flight fare/price', "
         "'mother to returning' = task mentioning mother/return). "
@@ -252,6 +253,7 @@ def reason_and_plan(
         "- `save_note`: {\"title\",\"content\",\"category\"('contact'|'health'|'preference'|'reference'|'idea'|'general')}\n"
         "  * Quietly remember useful facts, Wi-Fi passwords, decisions, preferences, or addresses even during passive talk!\n"
         "- `lookup_schedule`: {\"scope\":'next'|'today'|'tomorrow'|'morning'|'afternoon'|'evening'|'night'|'free_slots'|'all'}\n"
+        "  * When calling `lookup_schedule`, NEVER emit a stalling placeholder like 'मैं देख लेता हूँ' or 'let me check' — leave `reply` as '' (or state the exact tasks directly from OPEN_TASKS) so the real schedule result is spoken!\n"
         "- `call_contact`: {\"name\",\"phone\"?}\n"
         "- `draft_message`: {\"recipient\",\"body\"}\n"
         "- `upsert_contact`: {\"name\",\"phone\",\"relation\"?}\n"
@@ -539,6 +541,27 @@ def execute_brain_plan(
             cid = str(args.get("id") or "").strip()
             existing = db.query(Commitment).filter(Commitment.id == cid).first() if cid else None
             if existing:
+                requested_due = str(args["due_iso"]) if args.get("due_iso") else None
+                from backend.services.execution_engine import apply_reschedule_guard
+
+                guard = apply_reschedule_guard(existing, requested_due, reason=raw_text)
+                if not guard["allowed"]:
+                    db.commit()
+                    db.refresh(existing)
+                    created_or_updated.append(existing)
+                    events_emitted.append(
+                        {
+                            "type": "CIRCUIT_BREAKER_TRIGGERED",
+                            "commitment": serialize_commitment(existing),
+                            "spoken_alert": guard["message"],
+                        }
+                    )
+                    schedule_answer_override = guard["message"]
+                    best_classification = "hard"
+                    best_scores = {"hard": 0.95, "soft": 0.03, "filler": 0.02}
+                    tools_executed.append("update_commitment_blocked")
+                    continue
+
                 old_partners = db.query(Commitment).filter(Commitment.collision_with_id == existing.id).all()
                 for p in old_partners:
                     p.collision_with_id = None
@@ -546,10 +569,11 @@ def execute_brain_plan(
                     existing.title = str(args["title"]).strip()[:120]
                 if args.get("status") in ("scheduled", "soft_maybe", "circuit_broken"):
                     existing.status = str(args["status"])
-                new_due = args.get("due_iso") or existing.due_iso
+                new_due = requested_due or existing.due_iso
                 new_dur = _compute_duration_minutes(new_due, args.get("end_iso"), args.get("duration_minutes") or existing.duration_minutes)
-                if args.get("due_iso"):
-                    existing.due_iso = str(args["due_iso"])
+                if requested_due:
+                    existing.due_iso = requested_due
+                    existing.reminder_sent = False
                 existing.duration_minutes = new_dur
                 if existing.due_iso and "T00:00:00" not in existing.due_iso:
                     try:
@@ -664,7 +688,14 @@ def execute_brain_plan(
             tools_executed.append("draft_message")
 
         elif tool == "lookup_schedule":
-            qa = answer_schedule_question(db, raw_text, language_code=detected_lang, speak=False)
+            scope = str(args.get("scope") or "").strip().lower()
+            qa = answer_schedule_question(
+                db,
+                raw_text,
+                language_code=detected_lang,
+                speak=False,
+                scope=scope or None,
+            )
             schedule_answer_override = str(qa.get("answer") or "")
             today_free_slots = qa.get("today_free_slots") or []
             tomorrow_free_slots = qa.get("tomorrow_free_slots") or []
@@ -780,8 +811,18 @@ def execute_brain_plan(
     elif tools_executed:
         clear_pending_slot()
 
-    # Combine LLM reply with computed custom tool output when present so real numbers are shown accurately!
-    final_reply = (schedule_answer_override if schedule_answer_override and any(t.startswith("run_custom_tool:") for t in tools_executed) else (plan.get("reply") or schedule_answer_override or "")).strip()
+    # ALWAYS prefer authoritative tool outputs (lookup_schedule, custom tools, blocked tool errors)
+    # over any stalling placeholder like "मैं देख लेता हूँ" / "Let me check"!
+    prefer_tool_output = bool(schedule_answer_override) and any(
+        t in ("lookup_schedule", "update_commitment_blocked")
+        or t.startswith(("run_custom_tool:", "create_tool_blocked:"))
+        for t in tools_executed
+    )
+    final_reply = (
+        schedule_answer_override
+        if prefer_tool_output
+        else (plan.get("reply") or schedule_answer_override or "")
+    ).strip()
     if final_reply:
         final_reply = _ensure_reply_language(final_reply, detected_lang)
 
@@ -801,7 +842,8 @@ def execute_brain_plan(
         tts_fmt = "mp3"
         # Speak aloud ONLY when human-like social gate chose 'speak' (never interrupt on 'whisper_ui_only'!)
         if speak_decision == "speak" and final_reply:
-            tts = synthesize_speech(_trim_for_speech(final_reply, max_chars=140), language_code=detected_lang)
+            tts_limit = 210 if "lookup_schedule" in tools_executed else 140
+            tts = synthesize_speech(_trim_for_speech(final_reply, max_chars=tts_limit), language_code=detected_lang)
             tts_b64 = tts.get("audio_base64")
             tts_fmt = tts.get("format", "mp3")
         assistant_reply = {

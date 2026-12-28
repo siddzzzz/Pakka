@@ -47,6 +47,7 @@ def _load_day_commitments(db: Session, date_str: str) -> List[Dict[str, Any]]:
             dt = dt.astimezone(IST)
             if dt.strftime("%Y-%m-%d") == date_str:
                 start_min = dt.hour * 60 + dt.minute
+                dur_min = max(15, min(720, int(getattr(c, "duration_minutes", None) or DEFAULT_BLOCK_MIN)))
                 items.append(
                     {
                         "id": c.id,
@@ -56,7 +57,8 @@ def _load_day_commitments(db: Session, date_str: str) -> List[Dict[str, Any]]:
                         "status": c.status,
                         "due_iso": dt.isoformat(timespec="seconds"),
                         "start_min": start_min,
-                        "end_min": min(DAY_END_MIN, start_min + DEFAULT_BLOCK_MIN),
+                        "end_min": min(DAY_END_MIN, start_min + dur_min),
+                        "duration_minutes": dur_min,
                         "is_all_day": start_min == 0,
                     }
                 )
@@ -108,11 +110,75 @@ def find_free_slots(db: Session, date_str: str, min_slot_min: int = 60) -> List[
     return free
 
 
+def _build_deterministic_schedule_answer(
+    today_busy: List[Dict[str, Any]],
+    tmrw_busy: List[Dict[str, Any]],
+    next_upcoming: Dict[str, Any] | None,
+    question: str,
+    scope: str | None,
+    language_code: str,
+) -> str:
+    """Guarantee a crisp, honest, polite answer directly from SQLite (even when empty or offline)."""
+    q_low = (question or "").lower()
+    use_devanagari = language_code == "hi-IN" and any("\u0900" <= ch <= "\u097F" for ch in (question or ""))
+    wants_tmrw = scope == "tomorrow" or any(k in q_low for k in ("tomorrow", "tmrw", "kal", "कल"))
+    wants_today = scope == "today" or any(k in q_low for k in ("today", "aaj", "आज"))
+
+    def _fmt_entry(x: Dict[str, Any]) -> str:
+        t = "All day" if x["is_all_day"] else _fmt_min(x["start_min"])
+        return f"{x['title']} ({t})"
+
+    if wants_tmrw and not wants_today:
+        if not tmrw_busy:
+            if use_devanagari:
+                return "जी, कल के लिए आपका कोई task scheduled नहीं है — पूरा दिन बिल्कुल free है।"
+            if language_code == "hi-IN":
+                return "Ji, kal ke liye aapka koi task scheduled nahi hai — poora din bilkul free hai."
+            return "You have nothing scheduled for tomorrow — your whole day is completely free."
+        listed = ", ".join(_fmt_entry(x) for x in tmrw_busy[:4])
+        extra = f" और {len(tmrw_busy) - 4} और" if (use_devanagari and len(tmrw_busy) > 4) else (f" + {len(tmrw_busy) - 4} more" if len(tmrw_busy) > 4 else "")
+        if use_devanagari:
+            return f"जी, कल आपका schedule: {listed}{extra}।"
+        if language_code == "hi-IN":
+            return f"Ji, kal aapka schedule: {listed}{extra}."
+        return f"Here is your schedule for tomorrow: {listed}{extra}."
+
+    if wants_today and not wants_tmrw:
+        if not today_busy:
+            if use_devanagari:
+                return "जी, आज के लिए आपका कोई task scheduled नहीं है — आज का दिन बिल्कुल free है।"
+            if language_code == "hi-IN":
+                return "Ji, aaj ke liye aapka koi task scheduled nahi hai — aaj ka din bilkul free hai."
+            return "You have nothing scheduled for today — your day is completely free."
+        listed = ", ".join(_fmt_entry(x) for x in today_busy[:4])
+        extra = f" और {len(today_busy) - 4} और" if (use_devanagari and len(today_busy) > 4) else (f" + {len(today_busy) - 4} more" if len(today_busy) > 4 else "")
+        if use_devanagari:
+            return f"जी, आज आपका schedule: {listed}{extra}।"
+        if language_code == "hi-IN":
+            return f"Ji, aaj aapka schedule: {listed}{extra}."
+        return f"Here is your schedule for today: {listed}{extra}."
+
+    if next_upcoming:
+        if use_devanagari:
+            day_hi = "आज" if next_upcoming["day"] == "Today" else "कल"
+            return f"जी, अगला काम {day_hi} {next_upcoming['time']} पर '{next_upcoming['title']}' है।"
+        if language_code == "hi-IN":
+            return f"Ji, agla kaam {next_upcoming['day']} {next_upcoming['time']} par '{next_upcoming['title']}' hai."
+        return f"Up next: '{next_upcoming['title']}' {next_upcoming['day'].lower()} at {next_upcoming['time']}."
+
+    if use_devanagari:
+        return "जी, आज और कल कोई task scheduled नहीं है — दोनों दिन बिल्कुल free हैं।"
+    if language_code == "hi-IN":
+        return "Ji, aaj aur kal koi task scheduled nahi hai — dono din bilkul free hain."
+    return "You have nothing scheduled for today or tomorrow — both days are completely free."
+
+
 def answer_schedule_question(
     db: Session,
     question: str,
     language_code: str = "hi-IN",
     speak: bool = False,
+    scope: str | None = None,
 ) -> Dict[str, Any]:
     """Answer free-time / schedule questions directly from real SQLite commitments."""
     now = now_ist()
@@ -172,49 +238,60 @@ def answer_schedule_question(
     }
 
     t0 = time.perf_counter()
-    client = get_sarvam_client()
+    has_devanagari = any("\u0900" <= ch <= "\u097F" for ch in (question or ""))
     style = (
-        "Answer in warm, natural Hinglish (short, conversational, like a smart friend)."
-        if language_code == "hi-IN"
-        else "Answer in warm, crisp, natural English."
-    )
-    try:
-        resp = client.chat.completions(
-            model=settings.sarvam_llm_model,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are Pakka, a personal schedule assistant. Use ONLY the provided real schedule data. "
-                        "If the user asks what is upcoming / next / agla kaam, lead directly with `next_upcoming`. "
-                        f"Keep the answer to 2 short sentences max (plain text, no markdown, no emojis). {style}"
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": f"Schedule data: {json.dumps(context, ensure_ascii=False)}\nUser question: {question}",
-                },
-            ],
-            temperature=0.25,
-            max_tokens=220,
+        "Answer in polite, respectful Devanagari HINDI using 'आप' (NEVER 'तू'/'तुम'/'करो'/'यार')."
+        if (language_code == "hi-IN" and has_devanagari)
+        else (
+            "Answer in polite, respectful Roman HINGLISH using 'aap' (NEVER 'tu'/'tum'/'karo'/'yaar')."
+            if language_code == "hi-IN"
+            else "Answer in warm, polite, respectful Indian English."
         )
-        answer = (resp.choices[0].message.content or "").strip()
-        latency = int((time.perf_counter() - t0) * 1000)
-        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "assistant_schedule_qa", latency, "ok", question[:60])
-    except UPSTREAM_ERRORS as exc:
-        if next_upcoming:
-            answer = (
-                f"Agla kaam: {next_upcoming['day']} {next_upcoming['time']} pe '{next_upcoming['title']}'."
-                if language_code == "hi-IN"
-                else f"Up next: '{next_upcoming['title']}' {next_upcoming['day'].lower()} at {next_upcoming['time']}."
+    )
+    fallback_answer = _build_deterministic_schedule_answer(
+        today_busy, tmrw_busy, next_upcoming, question, scope, language_code
+    )
+    client = None
+    if settings.sarvam_api_key:
+        try:
+            client = get_sarvam_client()
+        except RuntimeError:
+            client = None
+
+    if client is None:
+        answer = fallback_answer
+    else:
+        try:
+            resp = client.chat.completions(
+                model=settings.sarvam_llm_model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are Mochi, the polite companion avatar inside Pakka. If asked your name, say you are Mochi (inside Pakka). Use ONLY the provided real schedule data. "
+                            "CRITICAL: Directly list the actual items & times (do NOT say 'let me check' or 'मैं देख लेता हूँ'). "
+                            "NEVER mention raw JSON field names like 'next_upcoming', 'busy', or 'soft_maybe' in your reply. "
+                            "When requested scope is 'tomorrow' (or user asks about tomorrow/कल), talk ONLY about tomorrow's items (skip today's). "
+                            "If the requested day's `busy` list is empty, clearly say nothing is scheduled and the day is completely free. "
+                            "Only lead with the next upcoming item when the user asks what is upcoming / next / agla kaam. "
+                            "Label tentative/soft_maybe items naturally as tentative/maybe (never the word 'soft_maybe'). "
+                            f"Keep the answer natural and concise (1-2 short sentences, plain text, no markdown, no emojis). {style}"
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": f"Requested scope: {scope or 'auto'}\nSchedule data: {json.dumps(context, ensure_ascii=False)}\nUser question: {question}",
+                    },
+                ],
+                temperature=0.2,
+                max_tokens=220,
             )
-        else:
-            answer = (
-                f"Kal free slots: {', '.join(s['label'] for s in tmrw_free[:3]) or 'poora din open hai'}."
-                if language_code == "hi-IN"
-                else f"Tomorrow you are free during: {', '.join(s['label'] for s in tmrw_free[:3]) or 'the whole day'}."
-            )
-        log_telemetry("sarvam_105b", settings.sarvam_llm_model, "assistant_schedule_qa", int((time.perf_counter() - t0) * 1000), "degraded", str(exc))
+            answer = (resp.choices[0].message.content or "").strip() or fallback_answer
+            latency = int((time.perf_counter() - t0) * 1000)
+            log_telemetry("sarvam_105b", settings.sarvam_llm_model, "assistant_schedule_qa", latency, "ok", question[:60])
+        except UPSTREAM_ERRORS as exc:
+            answer = fallback_answer
+            log_telemetry("sarvam_105b", settings.sarvam_llm_model, "assistant_schedule_qa", int((time.perf_counter() - t0) * 1000), "degraded", str(exc))
 
     audio_b64 = None
     audio_fmt = "wav"

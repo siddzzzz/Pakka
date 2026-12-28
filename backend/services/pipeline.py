@@ -108,7 +108,7 @@ _TIME_SLOT_RULES = (
 )
 
 _WAKE_RE = re.compile(
-    r"(?:^|\b)(?:hey|hi|ok|okay|arre|arey|suno|listen)\s+pakka\b|^\s*pakka\s*[,:?]|हे\s*पक्का|सुनो\s*पक्का|^\s*पक्का\s*[,:?]",
+    r"(?:^|\b)(?:hey|hi|ok|okay|arre|arey|suno|listen)\s+(?:pakka|mochi)\b|^\s*(?:pakka|mochi)\s*[,:?]|हे\s*(?:पक्का|मोची)|सुनो\s*(?:पक्का|मोची)|^\s*(?:पक्का|मोची)\s*[,:?]",
     re.IGNORECASE,
 )
 
@@ -431,6 +431,12 @@ def serialize_commitment(c: Commitment) -> Dict[str, Any]:
         deferral_history = json.loads(raw_hist) if isinstance(raw_hist, str) else list(raw_hist)
     except (json.JSONDecodeError, TypeError, ValueError):
         deferral_history = []
+    try:
+        subtasks = json.loads(getattr(c, "subtasks_json", None) or "[]")
+        if not isinstance(subtasks, list):
+            subtasks = []
+    except (json.JSONDecodeError, TypeError, ValueError):
+        subtasks = []
     return {
         "id": c.id,
         "utterance_id": c.utterance_id,
@@ -449,6 +455,11 @@ def serialize_commitment(c: Commitment) -> Dict[str, Any]:
         "proof_verified": bool(getattr(c, "proof_verified", False)),
         "accountability_friend": getattr(c, "accountability_friend", None),
         "completed_at": getattr(c, "completed_at", None),
+        "subtasks": subtasks,
+        "recurrence_rule": getattr(c, "recurrence_rule", None),
+        "streak_count": int(getattr(c, "streak_count", 0) or 0),
+        "pact_code": getattr(c, "pact_code", None),
+        "external_uid": getattr(c, "external_uid", None),
         "collision_with_id": c.collision_with_id,
         "cowork_draft_text": c.cowork_draft_text,
         "cowork_draft_localized": c.cowork_draft_localized,
