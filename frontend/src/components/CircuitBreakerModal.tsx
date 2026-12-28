@@ -1,7 +1,7 @@
 import { Send, Volume2, X, Zap } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import type { Commitment } from '../types'
+import type { Commitment, DiagnoseResponse } from '../types'
 import { playBase64Audio } from '../utils/audio'
 import { MochiAvatar } from './MochiAvatar'
 
@@ -22,6 +22,21 @@ export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdat
   const [userDraft, setUserDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [unlocked, setUnlocked] = useState(false)
+  const [diag, setDiag] = useState<DiagnoseResponse | null>(null)
+  const [diagBusy, setDiagBusy] = useState(false)
+
+  async function runDiagnosis(blocker: 'too_big' | 'low_energy' | 'perfectionism' | 'waiting_on_other') {
+    setDiagBusy(true)
+    try {
+      const res = await api.diagnoseBlocker(commitment.id, blocker, languageCode)
+      setDiag(res)
+      setReplyText(res.message)
+      if (res.prompt) setUserDraft('')
+      onUpdated(commitment)
+    } finally {
+      setDiagBusy(false)
+    }
+  }
 
   function switchMode(next: 'sprint60' | 'bodydouble5m') {
     setMode(next)
@@ -154,6 +169,62 @@ export function CircuitBreakerModal({ commitment, languageCode, onClose, onUpdat
           {replyText && (
             <div className="rounded-2xl bg-emerald-50 p-3.5 text-sm text-emerald-900">{replyText}</div>
           )}
+
+          {/* Root-Cause Procrastination Diagnosis (Tailored Rescue) */}
+          <div className="space-y-2 rounded-2xl border border-[#EAE7E1] bg-[#FAF9F6]/70 p-3">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#71717A]">
+              What&apos;s blocking you right now?
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['too_big', 'Too big'],
+                  ['low_energy', 'Low energy'],
+                  ['perfectionism', 'Perfectionism'],
+                  ['waiting_on_other', 'Waiting on someone'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  disabled={diagBusy}
+                  onClick={() => runDiagnosis(key)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                    diag?.blocker === key
+                      ? 'bg-[#18181B] text-white'
+                      : 'border border-[#EAE7E1] bg-white text-[#52525B] hover:border-zinc-300 hover:text-[#18181B]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {diag && (
+              <div className="space-y-1.5 rounded-xl bg-white p-2.5 text-xs text-[#27272A] ring-1 ring-[#EAE7E1]">
+                <div className="font-bold text-emerald-800">{diag.headline}</div>
+                <p className="text-[11px] text-[#52525B]">{diag.first_step}</p>
+                {diag.subtasks && diag.subtasks.length > 0 && (
+                  <ol className="list-decimal space-y-0.5 pl-4 text-[11px]">
+                    {diag.subtasks.slice(0, 4).map((s) => (
+                      <li key={s.id}>
+                        {s.text} <span className="font-mono text-[10px] text-[#A1A1AA]">({s.minutes}m)</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {diag.whatsapp_url && (
+                  <a
+                    href={diag.whatsapp_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Send Polite Follow-Up on WA
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
 
           {unlocked ? (
             <div className="flex items-center justify-between rounded-2xl bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-700">

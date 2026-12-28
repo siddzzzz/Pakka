@@ -12,10 +12,14 @@ import {
   Mail,
   MessageCircle,
   Mic,
+  Pencil,
+  Play,
   RotateCcw,
   Search,
+  Share2,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
   User,
   UserPlus,
@@ -33,6 +37,7 @@ interface Props {
   outbound: Commitment[]
   inbound: Commitment[]
   softMaybe: Commitment[]
+  completed?: Commitment[]
   languages: LanguageInfo[]
   selectedLang: string
   onConfirm: (id: string) => void
@@ -41,6 +46,9 @@ interface Props {
   onTranslate: (id: string, lang: string) => void
   onOpenCircuitBreaker: (c: Commitment) => void
   onVerify: (c: Commitment) => void
+  onStartFocus?: (c: Commitment) => void
+  onSharePact?: (c: Commitment) => void
+  onDelete?: (c: Commitment) => void
   onRefresh?: () => void
   onNotify?: (msg: string, tone?: 'emerald' | 'amber' | 'coral' | 'neutral') => void
   nowDate?: Date
@@ -97,6 +105,7 @@ export function PromiseLedger({
   outbound,
   inbound,
   softMaybe,
+  completed = [],
   languages,
   selectedLang,
   onConfirm,
@@ -105,11 +114,15 @@ export function PromiseLedger({
   onTranslate,
   onOpenCircuitBreaker,
   onVerify,
+  onStartFocus,
+  onSharePact,
+  onDelete,
   onRefresh,
   onNotify,
   nowDate,
 }: Props) {
   const [tab, setTab] = useState<TabKey>('outbound')
+  const [filterKey, setFilterKey] = useState<'all' | 'today' | 'overdue' | 'important'>('all')
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [cardLang, setCardLang] = useState<Record<string, string>>({})
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -120,6 +133,76 @@ export function PromiseLedger({
   const [voiceBusyId, setVoiceBusyId] = useState<string | null>(null)
   const [pingOpenId, setPingOpenId] = useState<string | null>(null)
   const [pingFriend, setPingFriend] = useState('')
+  const [breakingId, setBreakingId] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editDraft, setEditDraft] = useState<{ title: string; due_local: string; duration_minutes: number; recurrence_rule: string }>({
+    title: '',
+    due_local: '',
+    duration_minutes: 60,
+    recurrence_rule: '',
+  })
+  const [winsOpen, setWinsOpen] = useState(false)
+
+  function openEdit(c: Commitment) {
+    if (editingId === c.id) {
+      setEditingId(null)
+      return
+    }
+    const localDue = c.due_iso ? c.due_iso.slice(0, 16) : ''
+    setEditDraft({
+      title: c.title,
+      due_local: localDue,
+      duration_minutes: c.duration_minutes || 60,
+      recurrence_rule: c.recurrence_rule || '',
+    })
+    setEditingId(c.id)
+  }
+
+  async function saveEdit(c: Commitment) {
+    if (!editDraft.title.trim()) return
+    try {
+      const res = await api.updateCommitment(c.id, {
+        title: editDraft.title.trim(),
+        due_iso: editDraft.due_local ? `${editDraft.due_local}:00+05:30` : null,
+        duration_minutes: editDraft.duration_minutes,
+        recurrence_rule: editDraft.recurrence_rule || null,
+      })
+      setEditingId(null)
+      if (res.procrastination_warning?.warn) {
+        onNotify?.(res.procrastination_warning.message, 'amber')
+      } else {
+        onNotify?.('Updated task!', 'emerald')
+      }
+      onRefresh?.()
+    } catch (err) {
+      onNotify?.(`Update failed: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    }
+  }
+
+  async function handleBreakDown(c: Commitment) {
+    setBreakingId(c.id)
+    try {
+      await api.decomposeCommitment(c.id, cardLang[c.id] || selectedLang)
+      onNotify?.('Broke into tiny micro-steps — start Step 1!', 'emerald')
+      onRefresh?.()
+    } catch (err) {
+      onNotify?.(`Break down error: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    } finally {
+      setBreakingId(null)
+    }
+  }
+
+  async function handleToggleSubtask(c: Commitment, stepId: string) {
+    try {
+      const res = await api.toggleSubtask(c.id, stepId)
+      if (res.all_done) {
+        onNotify?.('All micro-steps done — tap the circle to lock your win!', 'emerald')
+      }
+      onRefresh?.()
+    } catch {
+      // ignore
+    }
+  }
 
   async function handleProofUpload(id: string, file: File, lang: string) {
     setProofBusyId(id)
@@ -192,7 +275,31 @@ export function PromiseLedger({
     }
   }
 
-  const items = tab === 'outbound' ? outbound : tab === 'inbound' ? inbound : softMaybe
+  const rawItems = tab === 'outbound' ? outbound : tab === 'inbound' ? inbound : softMaybe
+  const todayIsoKey = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(nowDate || new Date())
+  const items = rawItems.filter((c) => {
+    if (filterKey === 'all') return true
+    if (filterKey === 'important') return isImportantTask(c.title)
+    if (filterKey === 'overdue') return isPastDue(c.due_iso, nowDate)
+    if (filterKey === 'today') {
+      if (!c.due_iso) return false
+      const d = new Date(c.due_iso)
+      if (Number.isNaN(d.getTime())) return false
+      const k = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(d)
+      return k === todayIsoKey
+    }
+    return true
+  })
 
   const tabs: Array<{ key: TabKey; label: string; count: number; badgeCls: string }> = [
     { key: 'outbound', label: 'You Owe', count: outbound.length, badgeCls: 'bg-emerald-100 text-emerald-700' },
@@ -237,6 +344,33 @@ export function PromiseLedger({
           })}
         </div>
       </div>
+
+      {/* Compact Quick Filters when list grows */}
+      {rawItems.length >= 4 && (
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {(
+            [
+              { key: 'all', label: 'All' },
+              { key: 'today', label: 'Today' },
+              { key: 'overdue', label: 'Overdue' },
+              { key: 'important', label: 'No delay' },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              onClick={() => setFilterKey(f.key)}
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                filterKey === f.key
+                  ? 'bg-zinc-900/10 text-[#18181B]'
+                  : 'text-[#71717A] hover:bg-zinc-100 hover:text-[#18181B]'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Cards */}
       {items.length === 0 ? (
@@ -330,6 +464,17 @@ export function PromiseLedger({
                         {isImportantTask(c.title) && (
                           <span className="rounded-full bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-white">
                             No delay
+                          </span>
+                        )}
+                        {c.recurrence_rule && (
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold capitalize text-amber-800 ring-1 ring-amber-200">
+                            {c.streak_count ? `🔥 ${c.streak_count}d · ` : ''}
+                            {c.recurrence_rule}
+                          </span>
+                        )}
+                        {c.external_uid && (
+                          <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+                            Synced
                           </span>
                         )}
                         {c.deferral_count === 1 && (
@@ -428,6 +573,50 @@ export function PromiseLedger({
 
                     {/* Clean Action Pills */}
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {!isSoft && onStartFocus && (
+                        <button
+                          type="button"
+                          onClick={() => onStartFocus(c)}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#18181B] px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-zinc-800 active:scale-95"
+                        >
+                          <Play className="h-3 w-3 fill-current" /> Start Now
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={breakingId === c.id}
+                        onClick={() => handleBreakDown(c)}
+                        className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-40"
+                      >
+                        <Sparkles className="h-3 w-3" /> {breakingId === c.id ? 'Splitting…' : c.subtasks?.length ? 'Re-split' : 'Break Down'}
+                      </button>
+                      {onSharePact && (
+                        <button
+                          type="button"
+                          onClick={() => onSharePact(c)}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-1.5 text-[11px] font-medium text-[#52525B] transition hover:border-emerald-300 hover:text-emerald-700"
+                        >
+                          <Share2 className="h-3 w-3" /> Pact
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openEdit(c)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#52525B] transition hover:border-zinc-300 hover:text-[#18181B]"
+                        title="Edit title, time, duration, or repeat"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit
+                      </button>
+                      {onDelete && (
+                        <button
+                          type="button"
+                          onClick={() => onDelete(c)}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#71717A] transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                          title="Delete task"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
                       {c.whatsapp_url && (
                         <a
                           href={c.whatsapp_url}
@@ -528,6 +717,102 @@ export function PromiseLedger({
                         <Sparkles className="h-3 w-3" /> Check
                       </button>
                     </div>
+
+                    {c.subtasks && c.subtasks.length > 0 && (() => {
+                      const doneN = c.subtasks.filter((s) => s.done).length
+                      const pct = Math.round((doneN / c.subtasks.length) * 100)
+                      return (
+                        <div className="space-y-1.5 rounded-2xl border border-[#EAE7E1] bg-white p-3">
+                          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                            <span>Micro-Steps</span>
+                            <span>{doneN}/{c.subtasks.length} ({pct}%)</span>
+                          </div>
+                          <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100">
+                            <div className="h-full rounded-full bg-emerald-500 transition-all duration-300" style={{ width: `${pct}%` }} />
+                          </div>
+                          <div className="space-y-1 pt-0.5">
+                            {c.subtasks.map((st) => (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => handleToggleSubtask(c, st.id)}
+                                className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs transition hover:bg-[#FAF9F6]"
+                              >
+                                <span
+                                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                                    st.done ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-zinc-300 bg-white'
+                                  }`}
+                                >
+                                  {st.done && <Check className="h-2.5 w-2.5" />}
+                                </span>
+                                <span className={`flex-1 ${st.done ? 'text-[#A1A1AA] line-through' : 'text-[#18181B]'}`}>
+                                  {st.text}
+                                </span>
+                                <span className="font-mono text-[10px] text-[#A1A1AA]">{st.minutes}m</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    })()}
+
+                    {editingId === c.id && (
+                      <div className="space-y-2 rounded-2xl border border-[#EAE7E1] bg-white p-3">
+                        <input
+                          value={editDraft.title}
+                          onChange={(e) => setEditDraft((d) => ({ ...d, title: e.target.value }))}
+                          className="w-full rounded-lg border border-[#EAE7E1] bg-[#FAF9F6] px-2.5 py-1.5 text-xs outline-none focus:border-[#18181B]"
+                          placeholder="Task title"
+                        />
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          <input
+                            type="datetime-local"
+                            value={editDraft.due_local}
+                            onChange={(e) => setEditDraft((d) => ({ ...d, due_local: e.target.value }))}
+                            className="rounded-lg border border-[#EAE7E1] bg-[#FAF9F6] px-2 py-1.5 text-[11px] outline-none"
+                          />
+                          <select
+                            value={editDraft.duration_minutes}
+                            onChange={(e) => setEditDraft((d) => ({ ...d, duration_minutes: Number(e.target.value) }))}
+                            className="rounded-lg border border-[#EAE7E1] bg-[#FAF9F6] px-2 py-1.5 text-[11px] outline-none"
+                          >
+                            <option value={30}>30 min</option>
+                            <option value={45}>45 min</option>
+                            <option value={60}>1 hour</option>
+                            <option value={90}>1.5 hours</option>
+                            <option value={120}>2 hours</option>
+                            <option value={180}>3 hours</option>
+                          </select>
+                          <select
+                            value={editDraft.recurrence_rule}
+                            onChange={(e) => setEditDraft((d) => ({ ...d, recurrence_rule: e.target.value }))}
+                            className="rounded-lg border border-[#EAE7E1] bg-[#FAF9F6] px-2 py-1.5 text-[11px] outline-none"
+                          >
+                            <option value="">One-time</option>
+                            <option value="daily">Daily</option>
+                            <option value="weekdays">Weekdays</option>
+                            <option value="weekly">Weekly</option>
+                            <option value="monthly">Monthly</option>
+                          </select>
+                        </div>
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="rounded-full border border-[#EAE7E1] bg-white px-3 py-1 text-[11px] font-medium text-[#52525B]"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => saveEdit(c)}
+                            className="rounded-full bg-[#18181B] px-3.5 py-1 text-[11px] font-semibold text-white hover:bg-zinc-800"
+                          >
+                            Save Changes
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {proofMsg[c.id] && (
                       <div
@@ -653,6 +938,42 @@ export function PromiseLedger({
               </article>
             )
           })}
+        </div>
+      )}
+
+      {/* Celebratory Done Today Wins Strip */}
+      {completed.length > 0 && (
+        <div className="overflow-hidden rounded-2xl border border-emerald-200 bg-emerald-50/60">
+          <button
+            type="button"
+            onClick={() => setWinsOpen((v) => !v)}
+            className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs font-semibold text-emerald-900 hover:bg-emerald-50"
+          >
+            <span>Done &amp; Kept ({completed.length}) — nice work!</span>
+            <ChevronDown className={`h-4 w-4 transition-transform ${winsOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {winsOpen && (
+            <div className="space-y-1.5 border-t border-emerald-200/60 p-3">
+              {completed.slice(0, 8).map((w) => (
+                <div key={w.id} className="flex items-center justify-between gap-2 rounded-xl bg-white/85 px-3 py-2 text-xs">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+                      <Check className="h-2.5 w-2.5" />
+                    </span>
+                    <span className="truncate font-medium text-[#52525B] line-through">{w.title}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5 text-[10px]">
+                    {w.proof_verified && (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">Verified</span>
+                    )}
+                    {w.streak_count && w.streak_count > 0 ? (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">🔥 {w.streak_count}d</span>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </section>

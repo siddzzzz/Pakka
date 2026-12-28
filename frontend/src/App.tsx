@@ -4,9 +4,12 @@ import { AmbientCapture } from './components/AmbientCapture'
 import { BenchmarkModal } from './components/BenchmarkModal'
 import { CalendarView } from './components/CalendarView'
 import { CircuitBreakerModal } from './components/CircuitBreakerModal'
+import { FocusRoomModal } from './components/FocusRoomModal'
 import { HabitInsightsPanel } from './components/HabitInsightsPanel'
+import { HowToUseModal } from './components/HowToUseModal'
 import type { MochiMood } from './components/MochiAvatar'
 import { MorningTriageModal } from './components/MorningTriageModal'
+import { PactModal, PublicPactView } from './components/PactModal'
 import { PrismStream } from './components/PrismStream'
 import { PromiseLedger } from './components/PromiseLedger'
 import { SarvamStackView } from './components/SarvamStackView'
@@ -24,6 +27,13 @@ import type {
   TelemetrySummary,
 } from './types'
 import { encodeWavFromChunks, isAudioPlaying, playBase64Audio, unlockAudio } from './utils/audio'
+import {
+  getNotificationPermission,
+  playGentleChime,
+  requestNotificationPermission,
+  sendDesktopNotification,
+  type NotifPermission,
+} from './utils/notifications'
 import { buildOfflinePreviewState } from './utils/offlinePreview'
 
 const RMS_THRESHOLD = 0.018
@@ -36,6 +46,7 @@ const PRE_BUFFER_SECONDS = 1.5
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('live')
+  const [insightsTab, setInsightsTab] = useState<'habits' | 'tools' | 'voice'>('habits')
   const [ledger, setLedger] = useState<LedgerResponse>({
     outbound: [],
     inbound: [],
@@ -56,19 +67,32 @@ export default function App() {
   const [telemetry, setTelemetry] = useState<TelemetrySummary | null>(null)
   const [notes, setNotes] = useState<NoteItem[]>([])
   const [circuitTarget, setCircuitTarget] = useState<Commitment | null>(null)
+  const [focusTarget, setFocusTarget] = useState<Commitment | null>(null)
+  const [pactTarget, setPactTarget] = useState<Commitment | null>(null)
+  const [notifPerm, setNotifPerm] = useState<NotifPermission>(() => getNotificationPermission())
+  const [undoDelete, setUndoDelete] = useState<Commitment | null>(null)
   const [benchmarkOpen, setBenchmarkOpen] = useState(false)
   const [benchmarkLoading, setBenchmarkLoading] = useState(false)
   const [benchmarkResult, setBenchmarkResult] = useState<BenchmarkResult | null>(null)
 
   const [busy, setBusy] = useState(false)
   const [isReplaying, setIsReplaying] = useState(false)
-  const [guideDismissed, setGuideDismissed] = useState(() => {
+  const [showHowToUse, setShowHowToUse] = useState(() => {
     try {
-      return window.localStorage.getItem('pakka_guide_dismissed') === '1'
+      return window.localStorage.getItem('pakka_onboarding_seen') !== '1'
     } catch {
       return false
     }
   })
+  const dismissHowToUse = useCallback(() => {
+    setShowHowToUse(false)
+    try {
+      window.localStorage.setItem('pakka_onboarding_seen', '1')
+      window.localStorage.setItem('pakka_guide_dismissed', '1')
+    } catch {
+      // ignore
+    }
+  }, [])
   const [assistantReply, setAssistantReply] = useState<AssistantReply | null>(null)
   const [resolvingId, setResolvingId] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; tone: 'emerald' | 'amber' | 'coral' | 'neutral' } | null>(null)
@@ -238,7 +262,10 @@ export default function App() {
             notify(`Rescheduled: ${msg.commitment.title}`, 'emerald')
             refreshAll()
           } else if (msg.type === 'REMINDER_FIRED' && msg.commitment) {
-            notify(`Coming up: ${msg.commitment.title}`, 'amber')
+            const label = `Coming up: ${msg.commitment.title}`
+            notify(label, 'amber')
+            playGentleChime('reminder')
+            sendDesktopNotification('Pakka Reminder', msg.commitment.title)
           } else if (msg.type === 'INGEST_UPDATE') {
             refreshAll()
           }
@@ -644,7 +671,74 @@ export default function App() {
     }
   }
 
+  const handleEnableNotifications = async () => {
+    const p = await requestNotificationPermission()
+    setNotifPerm(p)
+    notify(
+      p === 'granted' ? 'Desktop reminders enabled!' : 'Notifications blocked in browser settings',
+      p === 'granted' ? 'emerald' : 'amber',
+    )
+  }
+
+  const handleDeleteCommitment = async (c: Commitment) => {
+    try {
+      const res = await api.deleteCommitment(c.id)
+      setUndoDelete(res.snapshot)
+      notify(`Deleted "${c.title}"`, 'neutral')
+      window.setTimeout(() => setUndoDelete((prev) => (prev?.id === res.snapshot.id ? null : prev)), 7000)
+      await refreshAll()
+    } catch (err) {
+      notify(`Delete failed: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    }
+  }
+
+  const handleUndoDelete = async () => {
+    if (!undoDelete) return
+    const snap = undoDelete
+    setUndoDelete(null)
+    try {
+      await api.createCommitment({
+        title: snap.title,
+        direction: snap.direction,
+        counterparty: snap.counterparty || undefined,
+        due_iso: snap.due_iso || null,
+        duration_minutes: snap.duration_minutes || 60,
+        recurrence_rule: snap.recurrence_rule || null,
+        status: snap.status === 'soft_maybe' ? 'soft_maybe' : 'scheduled',
+      })
+      notify(`Restored "${snap.title}"`, 'emerald')
+      await refreshAll()
+    } catch {
+      notify('Could not undo delete', 'coral')
+    }
+  }
+
+  const publicPactCode =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('pact') : null
+  if (publicPactCode) {
+    return <PublicPactView code={publicPactCode} />
+  }
+
   const allCalendarItems = [...ledger.outbound, ...ledger.inbound, ...ledger.soft_maybe]
+  const todayKeyIst = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(nowDate)
+  const todayCalendarCount = allCalendarItems.filter((c) => {
+    if (!c.due_iso) return false
+    const dt = new Date(c.due_iso)
+    if (Number.isNaN(dt.getTime())) return false
+    return (
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(dt) === todayKeyIst
+    )
+  }).length
 
   const isNightTime = (() => {
     const parts = new Intl.DateTimeFormat('en-GB', {
@@ -718,39 +812,51 @@ export default function App() {
           setActiveTab(t)
           if (t === 'stack') refreshAll(true)
         }}
-        scheduledCount={allCalendarItems.length}
+        scheduledCount={todayCalendarCount}
         collisionCount={ledger.collision_count}
         languages={languages}
         selectedLang={selectedLang}
         onSelectLang={setSelectedLang}
         onRunReplay={handleRunReplay}
         isReplaying={isReplaying}
-        activeProducts={telemetry?.active_products ?? 0}
-        totalProducts={telemetry?.total_products ?? 11}
         wsConnected={wsConnected}
         onClearAll={handleClearAll}
+        onOpenGuide={() => setShowHowToUse(true)}
+        notifPermission={notifPerm}
+        onEnableNotifications={handleEnableNotifications}
         devClock={devClock}
         nowDate={nowDate}
         onSetClock={handleSetClock}
         onResetClock={handleResetClock}
       />
 
-      {/* Floating Pill Toast */}
-      {toast && (
-        <div className="pointer-events-none fixed left-1/2 top-16 z-40 -translate-x-1/2 px-4">
-          <div
-            className={`animate-slide-up rounded-full border px-4 py-2 text-xs font-semibold shadow-lifted backdrop-blur-md ${
-              toast.tone === 'emerald'
-                ? 'border-emerald-200 bg-emerald-600 text-white'
-                : toast.tone === 'amber'
-                  ? 'border-amber-200 bg-amber-500 text-white'
-                  : toast.tone === 'coral'
-                    ? 'border-rose-200 bg-rose-600 text-white'
-                    : 'border-[#EAE7E1] bg-[#18181B] text-white'
-            }`}
-          >
-            {toast.text}
-          </div>
+      {/* Floating Pill Toast (on Today tab Mochi's speech bubble already shows status — only float for Undo or other tabs) */}
+      {((toast && activeTab !== 'live') || undoDelete) && (
+        <div className="fixed left-1/2 top-16 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 px-2">
+          {toast && (activeTab !== 'live' || undoDelete) && (
+            <div
+              className={`pointer-events-none animate-slide-up truncate rounded-full border px-4 py-2 text-xs font-semibold shadow-lifted backdrop-blur-md ${
+                toast.tone === 'emerald'
+                  ? 'border-emerald-200 bg-emerald-600 text-white'
+                  : toast.tone === 'amber'
+                    ? 'border-amber-200 bg-amber-500 text-white'
+                    : toast.tone === 'coral'
+                      ? 'border-rose-200 bg-rose-600 text-white'
+                      : 'border-[#EAE7E1] bg-[#18181B] text-white'
+              }`}
+            >
+              {toast.text}
+            </div>
+          )}
+          {undoDelete && (
+            <button
+              type="button"
+              onClick={handleUndoDelete}
+              className="shrink-0 animate-slide-up rounded-full bg-white px-3.5 py-2 text-xs font-bold text-emerald-700 shadow-lifted ring-1 ring-emerald-200 hover:bg-emerald-50"
+            >
+              Undo
+            </button>
+          )}
         </div>
       )}
 
@@ -773,41 +879,6 @@ export default function App() {
                 Preview
               </button>
             )}
-          </div>
-        )}
-        {!guideDismissed && activeTab === 'live' && ledger.audio_purged_count === 0 && (
-          <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-4 py-2.5 text-xs text-emerald-950">
-            <span>
-              <b>Quick tour:</b> Tap <b>Demo</b> for a free sample day → open <b>Calendar</b> to see the 10 AM overlap → open <b>Insights</b> to race Prism vs. Token Factory.
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setGuideDismissed(true)
-                try {
-                  window.localStorage.setItem('pakka_guide_dismissed', '1')
-                } catch {
-                  // ignore
-                }
-              }}
-              className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
-            >
-              Got it
-            </button>
-          </div>
-        )}
-        {activeTab === 'live' && morningTriage?.needs_triage && (
-          <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950">
-            <span>
-              <b>{morningTriage.today_count} promises lined up today.</b> Keeping max {morningTriage.cap} beats snoozing everything.
-            </span>
-            <button
-              type="button"
-              onClick={() => setTriageOpen(true)}
-              className="shrink-0 rounded-full bg-[#18181B] px-3 py-1 text-[11px] font-semibold text-white hover:bg-zinc-800"
-            >
-              Pick Top 3
-            </button>
           </div>
         )}
         {activeTab === 'live' && (
@@ -839,6 +910,11 @@ export default function App() {
               mochiMood={mochiMood}
               mochiMessage={mochiMessage}
               collisionCount={ledger.collision_count}
+              pendingCount={ledger.outbound.length + ledger.inbound.length}
+              completedCount={ledger.completed.length}
+              notesCount={notes.length}
+              triageCount={morningTriage?.needs_triage ? morningTriage.today_count : 0}
+              onOpenTriage={() => setTriageOpen(true)}
               onOpenCalendar={() => setActiveTab('calendar')}
             />
 
@@ -846,6 +922,7 @@ export default function App() {
               outbound={ledger.outbound}
               inbound={ledger.inbound}
               softMaybe={ledger.soft_maybe}
+              completed={ledger.completed}
               languages={languages}
               selectedLang={selectedLang}
               onConfirm={handleConfirm}
@@ -854,6 +931,9 @@ export default function App() {
               onTranslate={handleTranslate}
               onOpenCircuitBreaker={(c) => setCircuitTarget(c)}
               onVerify={handleVerify}
+              onStartFocus={(c) => setFocusTarget(c)}
+              onSharePact={(c) => setPactTarget(c)}
+              onDelete={handleDeleteCommitment}
               onRefresh={() => refreshAll()}
               onNotify={notify}
               nowDate={nowDate}
@@ -885,18 +965,53 @@ export default function App() {
             onResolveConflict={handleResolveConflict}
             resolvingId={resolvingId}
             nowDate={nowDate}
+            onStartFocus={(c) => setFocusTarget(c)}
+            onRefresh={() => refreshAll()}
+            onDelete={handleDeleteCommitment}
+            onNotify={notify}
           />
         )}
 
         {activeTab === 'stack' && (
-          <div className="space-y-5">
-            <HabitInsightsPanel refreshSignal={insightsTick} onNotify={notify} />
-            <SarvamStackView
-              telemetry={telemetry}
-              languages={languages}
-              defaultLang={selectedLang}
-              onRefresh={() => refreshAll(true)}
-            />
+          <div className="space-y-4">
+            <div className="inline-flex w-full items-center gap-1 rounded-full border border-[#EAE7E1] bg-white p-1 shadow-sm sm:w-auto">
+              {(
+                [
+                  { key: 'habits', label: 'Habits' },
+                  { key: 'tools', label: 'Tools & Sync' },
+                  { key: 'voice', label: 'Voice & AI' },
+                ] as const
+              ).map((t) => {
+                const active = insightsTab === t.key
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setInsightsTab(t.key)}
+                    className={`flex-1 rounded-full px-4 py-1.5 text-xs font-semibold transition sm:flex-none ${
+                      active
+                        ? 'bg-[#18181B] text-white shadow-sm'
+                        : 'text-[#71717A] hover:bg-[#FAF9F6] hover:text-[#18181B]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                )
+              })}
+            </div>
+
+            {(insightsTab === 'habits' || insightsTab === 'tools') && (
+              <HabitInsightsPanel refreshSignal={insightsTick} onNotify={notify} section={insightsTab} />
+            )}
+            {(insightsTab === 'tools' || insightsTab === 'voice') && (
+              <SarvamStackView
+                telemetry={telemetry}
+                languages={languages}
+                defaultLang={selectedLang}
+                onRefresh={() => refreshAll(true)}
+                section={insightsTab}
+              />
+            )}
           </div>
         )}
       </main>
@@ -921,11 +1036,45 @@ export default function App() {
         />
       )}
 
+      {focusTarget && (
+        <FocusRoomModal
+          commitment={focusTarget}
+          languageCode={selectedLang}
+          onClose={() => setFocusTarget(null)}
+          onCompleted={(c) => {
+            notify(`Awesome win — completed "${c.title}"!`, 'emerald')
+            refreshAll()
+          }}
+          onUpdated={() => refreshAll()}
+          onNotify={notify}
+        />
+      )}
+
+      {pactTarget && (
+        <PactModal
+          commitment={pactTarget}
+          onClose={() => setPactTarget(null)}
+          onNotify={notify}
+        />
+      )}
+
       {benchmarkOpen && (
         <BenchmarkModal
           result={benchmarkResult}
           loading={benchmarkLoading}
           onClose={() => setBenchmarkOpen(false)}
+        />
+      )}
+
+      {showHowToUse && (
+        <HowToUseModal
+          onClose={dismissHowToUse}
+          onLoadDemo={handleRunReplay}
+          onTrySampleText={(txt) => {
+            setActiveTab('live')
+            handleSendText(txt)
+          }}
+          isReplaying={isReplaying}
         />
       )}
     </div>

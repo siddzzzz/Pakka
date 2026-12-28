@@ -124,3 +124,23 @@ body {
 .animate-conflict-pulse {
   animation: gentle-pulse 2s ease-in-out infinite;
 }
+
+/* Calm breathing halo around Mochi hero stage */
+@keyframes halo-breathe {
+  0%, 100% {
+    transform: scale(0.96);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.9;
+  }
+}
+
+.animate-halo-breathe {
+  animation: halo-breathe 4.2s ease-in-out infinite;
+}
+
+.animate-halo-active {
+  animation: halo-breathe 1.6s ease-in-out infinite;
+}

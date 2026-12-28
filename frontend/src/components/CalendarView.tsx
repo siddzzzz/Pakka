@@ -7,15 +7,18 @@ import {
   Download,
   Languages,
   MessageCircle,
+  Play,
+  Plus,
   RotateCcw,
   Sparkles,
+  Trash2,
   User,
   X,
   Zap,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { API_BASE, getSessionId } from '../api'
-import type { Commitment, LanguageInfo } from '../types'
+import { API_BASE, api, getSessionId } from '../api'
+import type { Commitment, LanguageInfo, ProcrastinationWarning } from '../types'
 
 interface Props {
   commitments: Commitment[]
@@ -30,6 +33,10 @@ interface Props {
   onResolveConflict?: (id: string) => Promise<void>
   resolvingId?: string | null
   nowDate?: Date
+  onStartFocus?: (c: Commitment) => void
+  onRefresh?: () => void
+  onDelete?: (c: Commitment) => void
+  onNotify?: (msg: string, tone?: 'emerald' | 'amber' | 'coral' | 'neutral') => void
 }
 
 const START_HOUR = 7 // 7:00 AM IST
@@ -166,6 +173,10 @@ export function CalendarView({
   onResolveConflict,
   resolvingId = null,
   nowDate,
+  onStartFocus,
+  onRefresh,
+  onDelete,
+  onNotify,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const effectiveNowMs = nowDate ? nowDate.getTime() : Date.now()
@@ -257,6 +268,54 @@ export function CalendarView({
   const [inspectId, setInspectId] = useState<string | null>(null)
   const [translateLang, setTranslateLang] = useState(selectedLang)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [quickSlotHour, setQuickSlotHour] = useState<number | null>(null)
+  const [quickTitle, setQuickTitle] = useState('')
+  const [quickDur, setQuickDur] = useState(60)
+  const [quickWarn, setQuickWarn] = useState<ProcrastinationWarning | null>(null)
+  const [quickBusy, setQuickBusy] = useState(false)
+
+  async function handleQuickAdd(overrideIso?: string) {
+    if (!quickTitle.trim() || quickSlotHour === null) return
+    setQuickBusy(true)
+    try {
+      const targetIso = overrideIso || `${activeDayKey}T${String(quickSlotHour).padStart(2, '0')}:00:00+05:30`
+      const res = await api.createCommitment({
+        title: quickTitle.trim(),
+        due_iso: targetIso,
+        duration_minutes: quickDur,
+      })
+      if (res.procrastination_warning?.warn && !overrideIso) {
+        setQuickWarn(res.procrastination_warning)
+        onNotify?.(res.procrastination_warning.message, 'amber')
+      } else {
+        setQuickSlotHour(null)
+        setQuickTitle('')
+        setQuickWarn(null)
+        onNotify?.(`Scheduled for ${activeDayObj.fullLabel}!`, 'emerald')
+      }
+      onRefresh?.()
+    } catch (err) {
+      onNotify?.(`Could not add: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+    } finally {
+      setQuickBusy(false)
+    }
+  }
+
+  async function shiftEvent(item: Commitment, deltaMinutes: number) {
+    if (!item.due_iso) return
+    const next = new Date(new Date(item.due_iso).getTime() + deltaMinutes * 60000)
+    const y = next.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' })
+    const hhmm = next.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false })
+    const res = await api.updateCommitment(item.id, { due_iso: `${y}T${hhmm}:00+05:30` })
+    setInspectId(null)
+    if (res.circuit_breaker_triggered) {
+      onNotify?.(res.message || `"${item.title}" cannot be delayed further — 60s reset!`, 'coral')
+      onOpenCircuitBreaker(res.commitment)
+    } else {
+      onNotify?.(`Moved "${item.title}"!`, 'emerald')
+    }
+    onRefresh?.()
+  }
 
   useEffect(() => {
     setSelectedDay(null)
@@ -455,17 +514,31 @@ export function CalendarView({
         {/* Scrollable Hourly Grid */}
         <div ref={scrollRef} className="relative max-h-[540px] overflow-y-auto px-2 py-3 sm:px-3">
           <div className="relative" style={{ height: gridHeight }}>
-            {/* Hour Gridlines & Gutter */}
+            {/* Hour Gridlines & Gutter (Click any empty hour row to quick-add!) */}
             {hours.map((h, i) => (
               <div
                 key={h}
-                className="pointer-events-none absolute left-0 right-0 flex items-start"
+                className="group absolute left-0 right-0 flex items-start"
                 style={{ top: i * HOUR_HEIGHT, height: HOUR_HEIGHT }}
               >
-                <span className="w-12 shrink-0 -translate-y-2 pr-2 text-right font-mono text-[10px] font-medium tabular-nums text-[#A1A1AA]">
+                <span className="pointer-events-none w-12 shrink-0 -translate-y-2 pr-2 text-right font-mono text-[10px] font-medium tabular-nums text-[#A1A1AA]">
                   {formatHourLabel(h)}
                 </span>
-                <div className="h-full flex-1 border-t border-[#F0EDE8]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickSlotHour(h)
+                    setQuickTitle('')
+                    setQuickDur(60)
+                    setQuickWarn(null)
+                  }}
+                  className="h-full flex-1 border-t border-[#F0EDE8] text-left transition hover:bg-emerald-50/40"
+                  title={`Tap to add a task at ${formatHourLabel(h)}`}
+                >
+                  <span className="ml-2 inline-flex items-center gap-0.5 rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 opacity-0 shadow-sm transition group-hover:opacity-100">
+                    <Plus className="h-2.5 w-2.5" /> Add
+                  </span>
+                </button>
               </div>
             ))}
 
@@ -631,6 +704,51 @@ export function CalendarView({
               )}
 
               <div className="flex flex-wrap items-center gap-1.5">
+                {inspectItem.status !== 'soft_maybe' && onStartFocus && (
+                  <button
+                    onClick={() => {
+                      onStartFocus(inspectItem)
+                      setInspectId(null)
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#18181B] px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+                  >
+                    <Play className="h-3 w-3 fill-current" /> Start Focus
+                  </button>
+                )}
+                {inspectItem.due_iso && (
+                  <>
+                    <button
+                      onClick={() => shiftEvent(inspectItem, 30)}
+                      className="rounded-full border border-[#EAE7E1] bg-white px-2.5 py-2 text-xs font-semibold text-[#52525B] hover:bg-zinc-50"
+                    >
+                      +30m
+                    </button>
+                    <button
+                      onClick={() => shiftEvent(inspectItem, 60)}
+                      className="rounded-full border border-[#EAE7E1] bg-white px-2.5 py-2 text-xs font-semibold text-[#52525B] hover:bg-zinc-50"
+                    >
+                      +1h
+                    </button>
+                    <button
+                      onClick={() => shiftEvent(inspectItem, 24 * 60)}
+                      className="rounded-full border border-[#EAE7E1] bg-white px-2.5 py-2 text-xs font-semibold text-[#52525B] hover:bg-zinc-50"
+                    >
+                      Tmrw
+                    </button>
+                  </>
+                )}
+                {onDelete && (
+                  <button
+                    onClick={() => {
+                      onDelete(inspectItem)
+                      setInspectId(null)
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                    title="Delete task"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 {inspectItem.collision_with_id && onResolveConflict && (
                   <button
                     onClick={async () => {
@@ -721,6 +839,84 @@ export function CalendarView({
                   className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-2 text-xs font-medium text-[#71717A]"
                 >
                   <Sparkles className="h-3 w-3" /> Check
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick-Add to Empty Calendar Slot Modal */}
+      {quickSlotHour !== null && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="animate-sheet-up w-full max-w-md rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#18181B]">
+                Add on {activeDayObj.fullLabel} · {formatHourLabel(quickSlotHour)}
+              </h3>
+              <button
+                onClick={() => {
+                  setQuickSlotHour(null)
+                  setQuickWarn(null)
+                }}
+                className="rounded-full p-1 text-[#A1A1AA] hover:bg-zinc-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 space-y-2.5">
+              <input
+                autoFocus
+                value={quickTitle}
+                onChange={(e) => setQuickTitle(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleQuickAdd()}
+                placeholder="What are you locking in?"
+                className="w-full rounded-xl border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-2 text-sm outline-none focus:border-[#18181B]"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {[30, 60, 120, 180].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setQuickDur(m)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                      quickDur === m ? 'bg-[#18181B] text-white' : 'border border-[#EAE7E1] bg-white text-[#52525B]'
+                    }`}
+                  >
+                    {m < 60 ? `${m}m` : `${m / 60}h`}
+                  </button>
+                ))}
+              </div>
+              {quickWarn && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                  <p className="font-semibold">{quickWarn.message}</p>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickAdd(quickWarn.suggested_due_iso)}
+                    className="mt-2 rounded-full bg-amber-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+                  >
+                    Move to {quickWarn.suggested_bucket} slot instead
+                  </button>
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickSlotHour(null)
+                    setQuickWarn(null)
+                  }}
+                  className="rounded-full border border-[#EAE7E1] px-4 py-1.5 text-xs font-medium text-[#52525B]"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={quickBusy || !quickTitle.trim()}
+                  onClick={() => handleQuickAdd()}
+                  className="rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+                >
+                  {quickBusy ? 'Saving…' : 'Lock Slot'}
                 </button>
               </div>
             </div>

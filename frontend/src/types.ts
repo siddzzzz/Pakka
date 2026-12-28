@@ -27,6 +27,13 @@ export interface Utterance {
   prism_scores: PrismScores
 }
 
+export interface SubtaskItem {
+  id: string
+  text: string
+  minutes: number
+  done: boolean
+}
+
 export interface Commitment {
   id: string
   utterance_id?: string | null
@@ -45,6 +52,11 @@ export interface Commitment {
   proof_verified?: boolean
   accountability_friend?: string | null
   completed_at?: string | null
+  subtasks?: SubtaskItem[]
+  recurrence_rule?: 'daily' | 'weekdays' | 'weekly' | 'monthly' | null
+  streak_count?: number
+  pact_code?: string | null
+  external_uid?: string | null
   protected_no_delay?: boolean
   collision_with_id?: string | null
   cowork_draft_text?: string | null
@@ -336,10 +348,75 @@ export interface CustomToolItem {
   parameters: Record<string, unknown>
   code: string
   url_template: string
+  trigger_event?: 'manual' | 'on_defer' | 'on_complete' | 'on_morning'
   usage_count: number
   last_error?: string | null
   created_at: string
   updated_at: string
+}
+
+export interface ProcrastinationWarning {
+  warn: boolean
+  bucket: string
+  message: string
+  suggested_due_iso: string
+  suggested_bucket: string
+}
+
+export interface ChronotypeBucket {
+  key: 'morning' | 'afternoon' | 'evening' | 'night'
+  label: string
+  range: string
+  total: number
+  completed: number
+  deferred: number
+  completion_rate: number | null
+  risk_level: 'peak' | 'steady' | 'danger'
+}
+
+export interface ChronotypeResponse {
+  buckets: ChronotypeBucket[]
+  peak_bucket: string | null
+  danger_bucket: string | null
+  insight: string
+}
+
+export interface CalendarFeedItem {
+  id: string
+  name: string
+  url: string
+  last_synced_at?: string | null
+  event_count: number
+  created_at: string
+}
+
+export interface PactCardData {
+  pact_code: string
+  share_url?: string
+  title: string
+  due_iso?: string | null
+  due_label?: string
+  counterparty: string
+  status: string
+  proof_verified: boolean
+  streak_count: number
+  duration_minutes?: number
+  subtasks_total?: number
+  subtasks_done?: number
+  completed_at?: string | null
+  whatsapp_url?: string
+}
+
+export interface DiagnoseResponse {
+  blocker: 'too_big' | 'low_energy' | 'perfectionism' | 'waiting_on_other'
+  headline: string
+  message: string
+  subtasks: SubtaskItem[]
+  first_step: string
+  prompt?: string | null
+  draft_text?: string | null
+  whatsapp_url?: string | null
+  suggested_slot?: FreeSlot | null
 }
 
 export type MicState = 'OFF' | 'LISTENING_SILENCE' | 'SPEECH_ACTIVE' | 'MUTED' | 'FLUSHING'

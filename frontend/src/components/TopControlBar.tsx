@@ -1,4 +1,4 @@
-import { Calendar, CheckCircle2, Clock, Play, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
+import { Bell, BellOff, Calendar, CheckCircle2, Clock, HelpCircle, Play, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import type { LanguageInfo } from '../types'
 
@@ -20,10 +20,11 @@ interface Props {
   onSelectLang: (code: string) => void
   onRunReplay: () => void
   isReplaying: boolean
-  activeProducts: number
-  totalProducts: number
   wsConnected: boolean
   onClearAll?: () => void
+  onOpenGuide?: () => void
+  notifPermission?: 'granted' | 'denied' | 'default' | 'unsupported'
+  onEnableNotifications?: () => void
   devClock?: DevClockState | null
   nowDate?: Date
   onSetClock?: (payload: { target_iso?: string; offset_minutes?: number }) => Promise<void>
@@ -75,10 +76,11 @@ export function TopControlBar({
   onSelectLang,
   onRunReplay,
   isReplaying,
-  activeProducts,
-  totalProducts,
   wsConnected,
   onClearAll,
+  onOpenGuide,
+  notifPermission,
+  onEnableNotifications,
   devClock,
   nowDate,
   onSetClock,
@@ -122,7 +124,6 @@ export function TopControlBar({
       key: 'stack',
       label: 'Insights',
       icon: <Sparkles className="h-4 w-4" />,
-      badge: `${activeProducts}/${totalProducts}`,
     },
   ]
 
@@ -130,13 +131,13 @@ export function TopControlBar({
     <>
       {/* Clean Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-[#EAE7E1]/80 bg-[#FAF9F6]/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-1.5 px-3 py-2.5 sm:gap-2 sm:px-6 sm:py-3">
           {/* Brand */}
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#18181B] text-sm font-bold text-white shadow-sm">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-[#18181B] text-xs font-bold text-white shadow-sm sm:h-8 sm:w-8 sm:text-sm">
               P
             </div>
-            <span className="text-lg font-bold tracking-tight text-[#18181B]">Pakka</span>
+            <span className="hidden text-lg font-bold tracking-tight text-[#18181B] sm:inline">Pakka</span>
             <span
               className={`h-2 w-2 rounded-full transition ${
                 wsConnected ? 'bg-emerald-500' : 'bg-zinc-300'
@@ -182,13 +183,13 @@ export function TopControlBar({
             })}
           </nav>
 
-          {/* Right: Clock (Test) + Clear + Language + Demo */}
-          <div className="relative flex items-center gap-1.5">
+          {/* Right: Clock (Test) + Bell + ? + Clear + Language + Demo */}
+          <div className="relative flex min-w-0 items-center gap-1 sm:gap-1.5">
             {onSetClock && (
               <button
                 type="button"
                 onClick={() => setClockOpen((v) => !v)}
-                className={`flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold shadow-sm transition active:scale-95 ${
+                className={`flex h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-semibold shadow-sm transition active:scale-95 sm:h-auto sm:px-2.5 sm:py-1.5 ${
                   devClock?.simulated
                     ? 'border-amber-300 bg-amber-100 text-amber-900'
                     : 'border-[#EAE7E1] bg-white text-[#52525B] hover:border-zinc-300 hover:text-[#18181B]'
@@ -202,26 +203,38 @@ export function TopControlBar({
               </button>
             )}
 
-            {onClearAll && (
+            {onEnableNotifications && notifPermission !== 'unsupported' && (
               <button
                 type="button"
-                onClick={() => {
-                  if (window.confirm('Clear all events, notes, and logs in this browser session?')) {
-                    onClearAll()
-                  }
-                }}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#EAE7E1] bg-white text-[#71717A] shadow-sm transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 active:scale-95"
-                title="Clear all events in this session"
-                aria-label="Clear all events"
+                onClick={onEnableNotifications}
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border shadow-sm transition active:scale-95 sm:h-8 sm:w-8 ${
+                  notifPermission === 'granted'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    : 'border-[#EAE7E1] bg-white text-[#71717A] hover:text-[#18181B]'
+                }`}
+                title={notifPermission === 'granted' ? 'Desktop reminders enabled' : 'Enable OS desktop reminders'}
+                aria-label="Notifications"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                {notifPermission === 'granted' ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
+              </button>
+            )}
+
+            {onOpenGuide && (
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#EAE7E1] bg-white text-[#71717A] shadow-sm transition hover:border-zinc-300 hover:text-[#18181B] active:scale-95 sm:h-8 sm:w-8"
+                title="How to use Pakka"
+                aria-label="How to use Pakka"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
               </button>
             )}
 
             <select
               value={selectedLang}
               onChange={(e) => onSelectLang(e.target.value)}
-              className="rounded-full border border-[#EAE7E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#18181B] shadow-sm outline-none transition hover:border-zinc-300 focus:border-[#18181B]"
+              className="max-w-[78px] rounded-full border border-[#EAE7E1] bg-white px-2 py-1 text-[11px] font-medium text-[#18181B] shadow-sm outline-none transition hover:border-zinc-300 focus:border-[#18181B] sm:max-w-none sm:px-2.5 sm:py-1.5 sm:text-xs"
               aria-label="Language"
             >
               {languages.map((l) => (
@@ -234,7 +247,7 @@ export function TopControlBar({
             <button
               onClick={onRunReplay}
               disabled={isReplaying}
-              className="flex items-center gap-1.5 rounded-full bg-[#18181B] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-zinc-800 active:scale-95 disabled:opacity-50"
+              className="flex shrink-0 items-center gap-1 rounded-full bg-[#18181B] px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition hover:bg-zinc-800 active:scale-95 disabled:opacity-50 sm:gap-1.5 sm:px-3.5 sm:py-1.5 sm:text-xs"
               title="Run a quick sample day with chat, filler, promises & a schedule conflict"
             >
               <Play className="h-3 w-3 fill-current" />
@@ -329,6 +342,24 @@ export function TopControlBar({
                   <RotateCcw className="h-3 w-3" />
                   Sync to Real Time
                 </button>
+
+                {onClearAll && (
+                  <div className="mt-2.5 border-t border-[#F0EDE8] pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClockOpen(false)
+                        if (window.confirm('Clear all events, notes, and logs in this browser session?')) {
+                          onClearAll()
+                        }
+                      }}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl py-1.5 text-[11px] font-semibold text-rose-600 transition hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Clear All Session Data
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

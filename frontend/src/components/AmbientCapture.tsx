@@ -1,4 +1,4 @@
-import { ArrowUp, Calendar, Download, ExternalLink, Loader2, Maximize2, MessageCircle, Mic, Minimize2, Paperclip, Pause, Phone, Play, ShieldCheck, Square, UserPlus, Volume2, Wallet, X } from 'lucide-react'
+import { ArrowUp, Calendar, CheckCircle2, Download, ExternalLink, Loader2, Maximize2, MessageCircle, Mic, Minimize2, NotebookPen, Paperclip, Pause, Phone, Play, ShieldCheck, Square, UserPlus, Volume2, Wallet, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { AssistantReply, MicState } from '../types'
 import { MochiAvatar, type MochiMood } from './MochiAvatar'
@@ -20,6 +20,11 @@ interface Props {
   mochiMood?: MochiMood
   mochiMessage?: string
   collisionCount?: number
+  pendingCount?: number
+  completedCount?: number
+  notesCount?: number
+  triageCount?: number
+  onOpenTriage?: () => void
   onOpenCalendar?: () => void
 }
 
@@ -50,6 +55,11 @@ export function AmbientCapture({
   mochiMood,
   mochiMessage,
   collisionCount = 0,
+  pendingCount = 0,
+  completedCount = 0,
+  notesCount = 0,
+  triageCount = 0,
+  onOpenTriage,
   onOpenCalendar,
 }: Props) {
   const [text, setText] = useState('')
@@ -99,6 +109,19 @@ export function AmbientCapture({
     muted: 'border-stone-200 bg-stone-100 text-stone-700',
   }
 
+  const moodMeta: Record<MochiMood, { label: string; dot: string; halo: string; pill: string }> = {
+    idle: { label: 'Mochi · Ready', dot: 'bg-amber-400', halo: 'from-amber-200/45 via-amber-100/20 to-transparent', pill: 'text-amber-900 bg-amber-50/90 border-amber-200/70' },
+    listen: { label: 'Mochi · Listening', dot: 'bg-emerald-500 animate-pulse', halo: 'from-emerald-300/50 via-emerald-100/25 to-transparent', pill: 'text-emerald-900 bg-emerald-50/90 border-emerald-200/80' },
+    talk: { label: 'Mochi · Speaking', dot: 'bg-sky-500 animate-pulse', halo: 'from-sky-300/50 via-sky-100/25 to-transparent', pill: 'text-sky-900 bg-sky-50/90 border-sky-200/80' },
+    filler: { label: 'Mochi · Filler Dropped', dot: 'bg-zinc-400', halo: 'from-zinc-200/45 via-zinc-100/20 to-transparent', pill: 'text-zinc-700 bg-zinc-100/90 border-zinc-200' },
+    clash: { label: 'Mochi · Overlap Found', dot: 'bg-amber-500 animate-pulse', halo: 'from-amber-300/55 via-amber-100/25 to-transparent', pill: 'text-amber-950 bg-amber-100/85 border-amber-300/70' },
+    nodelay: { label: 'Mochi · No-Delay Lock', dot: 'bg-rose-500 animate-pulse', halo: 'from-rose-300/50 via-rose-100/25 to-transparent', pill: 'text-rose-900 bg-rose-50/95 border-rose-200' },
+    proof: { label: 'Mochi · Win Locked', dot: 'bg-emerald-500', halo: 'from-emerald-300/50 via-emerald-100/25 to-transparent', pill: 'text-emerald-900 bg-emerald-50/90 border-emerald-200' },
+    debrief: { label: 'Mochi · Night Debrief', dot: 'bg-indigo-500', halo: 'from-indigo-300/45 via-indigo-100/20 to-transparent', pill: 'text-indigo-900 bg-indigo-50/90 border-indigo-200' },
+    muted: { label: 'Mochi · Paused', dot: 'bg-stone-400', halo: 'from-stone-200/40 via-stone-100/15 to-transparent', pill: 'text-stone-700 bg-stone-100/90 border-stone-200' },
+  }
+  const activeMeta = moodMeta[resolvedMood]
+
   const defaultMessage = isOff
     ? 'Hey! I’m Mochi — tap me to listen quietly. I drop small talk & keep real promises.'
     : isHearing
@@ -111,21 +134,26 @@ export function AmbientCapture({
 
   const sectionClasses = fullStage
     ? `fixed inset-0 z-40 flex flex-col justify-between bg-gradient-to-b ${stageBg[resolvedMood]} p-5 sm:p-8 overflow-y-auto transition-colors duration-500`
-    : `animate-slide-up relative rounded-3xl border bg-gradient-to-b ${stageBg[resolvedMood]} p-5 shadow-soft sm:p-6 transition-all duration-500`
+    : `animate-slide-up relative overflow-hidden rounded-3xl border bg-gradient-to-b ${stageBg[resolvedMood]} p-4 shadow-soft sm:p-6 transition-all duration-500`
 
   return (
     <section className={sectionClasses}>
       {/* Top Status & Focus Stage Toggle */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-black/5 bg-white/80 px-3 py-1 text-[11px] font-semibold text-[#52525B] backdrop-blur-sm">
+      <div className="relative z-10 flex items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-black/5 bg-white/85 px-2.5 py-1 text-[11px] font-semibold text-[#52525B] shadow-sm backdrop-blur-sm">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-          <span>{audioPurgedCount} clips wiped · 0B saved</span>
+          <span>{audioPurgedCount} wiped · 0B saved</span>
+        </div>
+
+        <div className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider sm:inline-flex ${activeMeta.pill}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${activeMeta.dot}`} />
+          <span>{activeMeta.label}</span>
         </div>
 
         <button
           type="button"
           onClick={() => setFullStage((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-white/90 px-3 py-1 text-[11px] font-semibold text-[#18181B] shadow-sm transition hover:bg-white active:scale-95"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-[#18181B] shadow-sm transition hover:bg-white active:scale-95"
           title={fullStage ? 'Return to compact view' : 'Expand Mochi to full screen'}
         >
           {fullStage ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
@@ -134,27 +162,72 @@ export function AmbientCapture({
       </div>
 
       {/* Dynamic Interactive Mochi Center Stage */}
-      <div className={`flex flex-col items-center text-center ${fullStage ? 'my-auto py-6' : 'mt-3'}`}>
-        {/* Live Speech Bubble */}
-        <div
-          className={`relative mb-2 max-w-md rounded-2xl border px-4 py-2 text-xs font-semibold leading-snug shadow-sm transition-all duration-300 sm:text-[13px] ${bubbleTone[resolvedMood]}`}
-        >
-          {speechText}
+      <div className={`relative z-10 flex flex-col items-center text-center ${fullStage ? 'my-auto py-6' : 'mt-3 sm:mt-4'}`}>
+        {/* Live Mood Pill on Mobile */}
+        <div className={`mb-2 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider sm:hidden ${activeMeta.pill}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${activeMeta.dot}`} />
+          <span>{activeMeta.label}</span>
         </div>
 
-        <MochiAvatar
-          mood={resolvedMood}
-          size={fullStage ? 320 : 228}
-          onClick={onToggleMic}
-          title={isOff ? 'Tap Mochi to start listening' : 'Tap Mochi to stop listening'}
-        />
+        {/* Live Speech Bubble with Pointer Caret */}
+        <div className="relative mb-2.5 max-w-md">
+          <div
+            className={`rounded-2xl border px-4 py-2 text-xs font-semibold leading-snug shadow-sm transition-all duration-300 sm:text-[13px] ${bubbleTone[resolvedMood]}`}
+          >
+            {speechText}
+          </div>
+          <span
+            aria-hidden="true"
+            className={`absolute -bottom-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 border-b border-r ${bubbleTone[resolvedMood]}`}
+          />
+        </div>
 
-        {/* Direct Action Controls Under Mochi */}
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+        {/* Ambient Breathing Halo + Mochi Avatar */}
+        <div className="relative flex items-center justify-center py-1">
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute rounded-full bg-gradient-radial ${activeMeta.halo} blur-2xl ${
+              fullStage ? 'h-80 w-80' : 'h-56 w-56 sm:h-64 sm:w-64'
+            } ${isHearing || isListening || busy || Boolean(assistantReply) ? 'animate-halo-active' : 'animate-halo-breathe'}`}
+            style={{
+              background:
+                resolvedMood === 'listen' || resolvedMood === 'proof'
+                  ? 'radial-gradient(circle, rgba(52,211,153,0.34) 0%, rgba(16,185,129,0.08) 52%, transparent 72%)'
+                  : resolvedMood === 'talk'
+                    ? 'radial-gradient(circle, rgba(56,189,248,0.32) 0%, rgba(14,165,233,0.08) 52%, transparent 72%)'
+                    : resolvedMood === 'nodelay'
+                      ? 'radial-gradient(circle, rgba(251,113,133,0.32) 0%, rgba(225,29,72,0.08) 52%, transparent 72%)'
+                      : resolvedMood === 'debrief'
+                        ? 'radial-gradient(circle, rgba(129,140,248,0.30) 0%, rgba(99,102,241,0.08) 52%, transparent 72%)'
+                        : resolvedMood === 'filler' || resolvedMood === 'muted'
+                          ? 'radial-gradient(circle, rgba(161,161,170,0.24) 0%, rgba(161,161,170,0.05) 55%, transparent 72%)'
+                          : 'radial-gradient(circle, rgba(251,191,36,0.30) 0%, rgba(245,158,11,0.08) 52%, transparent 72%)',
+            }}
+          />
+          {(isHearing || isListening) && (
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute rounded-full border border-emerald-400/50 ${
+                fullStage ? 'h-72 w-72' : 'h-48 w-48 sm:h-52 sm:w-52'
+              } ${isHearing ? 'animate-ripple-fast' : 'animate-ripple'}`}
+            />
+          )}
+          <div className="relative z-10 transition-transform duration-200 hover:scale-[1.03]">
+            <MochiAvatar
+              mood={resolvedMood}
+              size={fullStage ? 310 : 210}
+              onClick={onToggleMic}
+              title={isOff ? 'Tap Mochi to start listening' : 'Tap Mochi to stop listening'}
+            />
+          </div>
+        </div>
+
+        {/* Unified Pill Dock Directly Under Mochi */}
+        <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-[#EAE7E1]/90 bg-white/85 p-1.5 shadow-sm backdrop-blur-sm">
           <button
             type="button"
             onClick={onToggleMic}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition active:scale-95 ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition active:scale-95 ${
               isOff
                 ? 'bg-[#18181B] text-white shadow-sm hover:bg-zinc-800'
                 : isHearing
@@ -170,7 +243,7 @@ export function AmbientCapture({
             <button
               type="button"
               onClick={onToggleMute}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#18181B] transition hover:bg-zinc-50 active:scale-95"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:bg-zinc-100 active:scale-95"
             >
               {isMuted ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
               {isMuted ? 'Resume' : 'Pause'}
@@ -180,33 +253,61 @@ export function AmbientCapture({
           <button
             type="button"
             onClick={onToggleSttMode}
-            className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-2 text-xs font-medium text-[#71717A] transition hover:text-[#18181B] active:scale-95"
+            className="inline-flex items-center gap-1 rounded-full bg-[#FAF9F6] px-3 py-1.5 text-xs font-medium text-[#71717A] transition hover:bg-zinc-100 hover:text-[#18181B] active:scale-95"
             title="Switch between Auto-Detect (all 10+ Indian languages), Hinglish (Dictate), and Regional (Saaras)"
           >
-            Mode:{' '}
             <span className="font-semibold text-[#18181B]">
-              {sttMode === 'auto' ? 'Auto' : sttMode === 'dictate' ? 'Hinglish' : 'Regional'}
+              {sttMode === 'auto' ? 'Auto Lang' : sttMode === 'dictate' ? 'Hinglish' : 'Regional'}
             </span>
           </button>
-
-          {collisionCount > 0 && onOpenCalendar && (
-            <button
-              type="button"
-              onClick={() => {
-                setFullStage(false)
-                onOpenCalendar()
-              }}
-              className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-amber-600 active:scale-95"
-            >
-              <Calendar className="h-3.5 w-3.5" />
-              View {collisionCount} Overlap{collisionCount > 1 ? 's' : ''}
-            </button>
-          )}
         </div>
+
+        {/* Live Day Glance Harmony Strip */}
+        {(pendingCount > 0 || completedCount > 0 || collisionCount > 0 || notesCount > 0 || triageCount > 0) && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-semibold">
+            {triageCount > 0 && onOpenTriage && (
+              <button
+                type="button"
+                onClick={onOpenTriage}
+                className="inline-flex items-center gap-1 rounded-full bg-[#18181B] px-2.5 py-0.5 text-white shadow-sm transition hover:bg-zinc-800 active:scale-95"
+              >
+                Pick Top 3 ({triageCount})
+              </button>
+            )}
+            {pendingCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/80 px-2.5 py-0.5 text-[#52525B] ring-1 ring-[#EAE7E1]">
+                {pendingCount} due
+              </span>
+            )}
+            {completedCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50/90 px-2.5 py-0.5 text-emerald-700 ring-1 ring-emerald-200/70">
+                <CheckCircle2 className="h-3 w-3" /> {completedCount} done
+              </span>
+            )}
+            {collisionCount > 0 && onOpenCalendar && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFullStage(false)
+                  onOpenCalendar()
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-0.5 text-white shadow-sm transition hover:bg-amber-600 active:scale-95"
+              >
+                <Calendar className="h-3 w-3" />
+                {collisionCount} overlap{collisionCount > 1 ? 's' : ''}
+              </button>
+            )}
+            {notesCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/80 px-2.5 py-0.5 text-[#52525B] ring-1 ring-[#EAE7E1]">
+                <NotebookPen className="h-3 w-3 text-[#71717A]" /> {notesCount} note{notesCount > 1 ? 's' : ''}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Friendly Quick Input Row */}
-      <form onSubmit={handleSubmit} className="mt-5 flex items-center gap-2 rounded-2xl border border-[#EAE7E1] bg-[#FAF9F6] p-1.5 transition focus-within:border-[#18181B]/40 focus-within:bg-white focus-within:shadow-sm">
+      <form onSubmit={handleSubmit} className="relative z-10 mt-4 flex items-center gap-2 rounded-full border border-[#EAE7E1] bg-white/95 p-1.5 shadow-sm transition focus-within:border-[#18181B]/40 focus-within:bg-white focus-within:shadow-md">
         <input
           ref={fileRef}
           type="file"
@@ -222,7 +323,7 @@ export function AmbientCapture({
           type="button"
           onClick={() => fileRef.current?.click()}
           disabled={busy}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#71717A] transition hover:bg-zinc-200/70 hover:text-[#18181B] active:scale-95 disabled:opacity-40"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#71717A] transition hover:bg-zinc-100 hover:text-[#18181B] active:scale-95 disabled:opacity-40"
           title="Scan a PDF or notice photo"
         >
           <Paperclip className="h-4 w-4" />
@@ -232,35 +333,41 @@ export function AmbientCapture({
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Or type a Hinglish line to test…"
+          placeholder="Ask Mochi anything in Hindi, Hinglish, or English…"
           className="min-w-0 flex-1 bg-transparent px-1 text-sm text-[#18181B] placeholder-[#A1A1AA] outline-none"
         />
 
         <button
           type="submit"
           disabled={busy || !text.trim()}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#18181B] text-white transition hover:bg-zinc-800 active:scale-95 disabled:opacity-30"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#18181B] text-white transition hover:bg-zinc-800 active:scale-95 disabled:opacity-30"
           aria-label="Send"
         >
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
         </button>
       </form>
 
-      {/* Subtle Try-It Chips */}
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-[11px] font-medium text-[#A1A1AA]">Try:</span>
-        {QUICK_CHIPS.map((c) => (
-          <button
-            key={c.label}
-            type="button"
-            disabled={busy}
-            onClick={() => onSendText(c.text)}
-            className="rounded-full border border-[#EAE7E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#52525B] transition hover:border-zinc-300 hover:bg-[#FAF9F6] hover:text-[#18181B] active:scale-95 disabled:opacity-40"
-            title={c.text}
-          >
-            {c.label}
-          </button>
-        ))}
+      {/* Single-Row Scrollable Quick-Prompt Rail with subtle edge fade */}
+      <div className="relative z-10 mt-2.5">
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 pr-6">
+          <span className="shrink-0 pr-0.5 text-[11px] font-medium text-[#A1A1AA]">Try:</span>
+          {QUICK_CHIPS.map((c) => (
+            <button
+              key={c.label}
+              type="button"
+              disabled={busy}
+              onClick={() => onSendText(c.text)}
+              className="shrink-0 whitespace-nowrap rounded-full border border-[#EAE7E1] bg-white/90 px-3 py-1 text-[11px] font-medium text-[#52525B] transition hover:border-zinc-300 hover:bg-white hover:text-[#18181B] active:scale-95 disabled:opacity-40"
+              title={c.text}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-white/95 to-transparent sm:hidden"
+        />
       </div>
 
       {/* Personal Assistant Reply Card */}
@@ -270,7 +377,7 @@ export function AmbientCapture({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                  Pakka Assistant
+                  Mochi · Pakka
                 </span>
                 {assistantReply.tone && assistantReply.tone !== 'neutral' && (
                   <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold capitalize text-emerald-800 ring-1 ring-emerald-200">
@@ -304,7 +411,7 @@ export function AmbientCapture({
               {assistantReply.thought && (
                 <details className="mt-1.5 text-[11px] text-emerald-900/75">
                   <summary className="cursor-pointer select-none font-semibold text-emerald-700 hover:text-emerald-900">
-                    How Pakka reasoned
+                    How Mochi reasoned
                   </summary>
                   <p className="mt-1 rounded-lg bg-white/75 px-2.5 py-1.5 leading-snug ring-1 ring-emerald-100">
                     {assistantReply.thought}

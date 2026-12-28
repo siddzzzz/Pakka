@@ -1,11 +1,14 @@
 import type {
   AssistantReply,
   BenchmarkResult,
+  CalendarFeedItem,
+  ChronotypeResponse,
   Commitment,
   ContactItem,
   CoworkRunResult,
   CustomToolItem,
   DebriefResponse,
+  DiagnoseResponse,
   EmailScanResult,
   EmailStatus,
   ExcusesMirrorResponse,
@@ -16,8 +19,11 @@ import type {
   LedgerResponse,
   MorningTriageResponse,
   NoteItem,
+  PactCardData,
+  ProcrastinationWarning,
   RaceResult,
   ResearchPack,
+  SubtaskItem,
   TelemetrySummary,
   TrustMemoryResponse,
 } from './types'
@@ -417,4 +423,104 @@ export const api = {
       body: JSON.stringify({ args }),
     }),
   deleteCustomTool: (id: string) => req<{ deleted: boolean; id: string }>(`/api/tools/${id}`, { method: 'DELETE' }),
+
+  createCommitment: (payload: {
+    title: string
+    direction?: 'outbound' | 'inbound'
+    counterparty?: string
+    due_iso?: string | null
+    duration_minutes?: number
+    recurrence_rule?: string | null
+    status?: 'scheduled' | 'soft_maybe'
+  }) =>
+    req<{ commitment: Commitment; procrastination_warning: ProcrastinationWarning | null }>('/api/commitments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  updateCommitment: (
+    id: string,
+    payload: Partial<{
+      title: string
+      direction: 'outbound' | 'inbound'
+      counterparty: string
+      due_iso: string | null
+      duration_minutes: number
+      recurrence_rule: string | null
+      status: 'scheduled' | 'soft_maybe' | 'completed' | 'circuit_broken'
+    }>,
+  ) =>
+    req<{
+      commitment: Commitment
+      procrastination_warning: ProcrastinationWarning | null
+      circuit_breaker_triggered?: boolean
+      protected_blocked?: boolean
+      message?: string | null
+    }>(`/api/commitments/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteCommitment: (id: string) =>
+    req<{ deleted: boolean; id: string; snapshot: Commitment }>(`/api/commitments/${id}`, { method: 'DELETE' }),
+
+  decomposeCommitment: (id: string, language_code = 'en-IN') =>
+    req<{ commitment_id: string; subtasks: SubtaskItem[]; progress_pct: number; all_done: boolean }>(
+      `/api/commitments/${id}/decompose`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ language_code }),
+      },
+    ),
+
+  toggleSubtask: (id: string, stepId: string) =>
+    req<{ commitment_id: string; subtasks: SubtaskItem[]; progress_pct: number; all_done: boolean }>(
+      `/api/commitments/${id}/subtasks/${encodeURIComponent(stepId)}`,
+      { method: 'PATCH' },
+    ),
+
+  diagnoseBlocker: (id: string, blocker: 'too_big' | 'low_energy' | 'perfectionism' | 'waiting_on_other', language_code = 'hi-IN') =>
+    req<DiagnoseResponse>(`/api/commitments/${id}/diagnose`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blocker, language_code }),
+    }),
+
+  createPact: (id: string) =>
+    req<PactCardData>(`/api/commitments/${id}/pact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ base_url: typeof window !== 'undefined' ? window.location.origin : '' }),
+    }),
+
+  getPublicPact: (code: string) => req<PactCardData>(`/api/pacts/${encodeURIComponent(code)}`),
+
+  chronotype: () => req<ChronotypeResponse>('/api/insights/chronotype'),
+
+  listCalendarFeeds: () => req<{ feeds: CalendarFeedItem[] }>('/api/calendar/feeds'),
+  addCalendarFeed: (payload: { name: string; url?: string; ics_text?: string; use_sample?: boolean }) =>
+    req<{ feed: CalendarFeedItem; synced_count: number; collisions_found: number }>('/api/calendar/feeds', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  syncCalendarFeed: (id: string, ics_text?: string) =>
+    req<{ synced_count: number; collisions_found: number }>(`/api/calendar/feeds/${id}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(ics_text ? { ics_text } : {}),
+    }),
+  deleteCalendarFeed: (id: string) =>
+    req<{ deleted: boolean; id: string; removed_events: number }>(`/api/calendar/feeds/${id}`, { method: 'DELETE' }),
+
+  exportSession: () => req<Record<string, unknown>>('/api/session/export'),
+  importSession: (bundle: Record<string, unknown>, replace = true) =>
+    req<{ imported: Record<string, number>; session_id: string }>('/api/session/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bundle, replace }),
+    }),
 }

@@ -1,0 +1,17 @@
+{
+  "name": "Pakka — Stop Procrastinating",
+  "short_name": "Pakka",
+  "description": "Privacy-first ambient commitment companion that drops filler, locks real deadlines, and helps you start right now.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF9F6",
+  "theme_color": "#18181B",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

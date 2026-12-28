@@ -1,19 +1,28 @@
-import { ArrowRight, Check, Copy, MessageCircle, Phone, Play, Plus, Shield, Sparkles, Trash2, UserPlus, Wrench, Zap } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { ArrowRight, CalendarPlus, Check, Copy, Download, Flame, MessageCircle, Phone, Play, Plus, RefreshCw, Shield, Sparkles, Trash2, Upload, UserPlus, Wrench, Zap } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import type { ContactItem, CustomToolItem, ExcusesMirrorResponse, GapSuggestionResponse, IfThenRuleItem, TrustMemoryResponse } from '../types'
+import type { CalendarFeedItem, ChronotypeResponse, ContactItem, CustomToolItem, ExcusesMirrorResponse, GapSuggestionResponse, IfThenRuleItem, TrustMemoryResponse } from '../types'
 
 interface Props {
   refreshSignal?: number
   onNotify: (msg: string, tone?: 'emerald' | 'amber' | 'coral' | 'neutral') => void
+  section?: 'habits' | 'tools' | 'all'
 }
 
-export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
+export function HabitInsightsPanel({ refreshSignal = 0, onNotify, section = 'all' }: Props) {
+  const showHabits = section === 'all' || section === 'habits'
+  const showTools = section === 'all' || section === 'tools'
   const [trust, setTrust] = useState<TrustMemoryResponse | null>(null)
   const [mirror, setMirror] = useState<ExcusesMirrorResponse | null>(null)
   const [rules, setRules] = useState<IfThenRuleItem[]>([])
   const [contacts, setContacts] = useState<ContactItem[]>([])
   const [customTools, setCustomTools] = useState<CustomToolItem[]>([])
+  const [chrono, setChrono] = useState<ChronotypeResponse | null>(null)
+  const [feeds, setFeeds] = useState<CalendarFeedItem[]>([])
+  const [feedName, setFeedName] = useState('')
+  const [feedUrl, setFeedUrl] = useState('')
+  const [feedBusy, setFeedBusy] = useState(false)
+  const importRef = useRef<HTMLInputElement>(null)
   const [gap, setGap] = useState<GapSuggestionResponse | null>(null)
   const [newPhrase, setNewPhrase] = useState('')
   const [newAction, setNewAction] = useState('')
@@ -59,13 +68,15 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
 
   const loadAll = useCallback(async () => {
     try {
-      const [t, m, r, g, ct, tl] = await Promise.all([
+      const [t, m, r, g, ct, tl, ch, fd] = await Promise.all([
         api.trustMemory(),
         api.excusesMirror(),
         api.listTriggers(),
         api.gapsNow(),
         api.listContacts(),
         api.listCustomTools(),
+        api.chronotype(),
+        api.listCalendarFeeds(),
       ])
       setTrust(t)
       setMirror(m)
@@ -73,6 +84,8 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
       setGap(g)
       setContacts(ct.contacts || [])
       setCustomTools(tl.tools || [])
+      setChrono(ch)
+      setFeeds(fd.feeds || [])
     } catch {
       // keep calm if backend is waking
     }
@@ -102,7 +115,7 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
   return (
     <div className="space-y-4">
       {/* Live Free-Gap Suggestion */}
-      {gap?.in_gap_now && gap.suggestion && (
+      {showHabits && gap?.in_gap_now && gap.suggestion && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-950">
           <div>
             <span className="inline-flex items-center gap-1 font-bold text-emerald-800">
@@ -126,7 +139,7 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
       )}
 
       {/* 1. Private Promise Score & Bilateral Trust Memory */}
-      {trust && (
+      {showHabits && trust && (
         <section className="space-y-3 rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft">
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -184,7 +197,7 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
       )}
 
       {/* 2. The Excuses Mirror */}
-      {mirror && (
+      {showHabits && mirror && (
         <section className="space-y-3 rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft">
           <div className="flex items-center justify-between">
             <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#18181B]">
@@ -212,6 +225,7 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
       )}
 
       {/* 3. If-Then Trigger Rules */}
+      {showHabits && (
       <section className="space-y-3 rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft">
         <div>
           <h3 className="text-sm font-bold text-[#18181B]">If-Then Triggers</h3>
@@ -285,8 +299,11 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
           )}
         </div>
       </section>
+      )}
 
-      {/* 4. Personal Assistant Contacts (for "Call Mamma", "WhatsApp Rohan") */}
+      {/* 4. Personal Assistant Contacts & 5. Agent Tool Forge */}
+      {showTools && (
+      <>
       <section className="space-y-3 rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft">
         <div>
           <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#18181B]">
@@ -392,6 +409,11 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
                       <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#52525B] ring-1 ring-[#EAE7E1]">
                         {tl.tool_kind === 'url_template' ? 'URL launcher' : 'Python sandbox'}
                       </span>
+                      {tl.trigger_event && tl.trigger_event !== 'manual' && (
+                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                          auto: {tl.trigger_event}
+                        </span>
+                      )}
                       <span className="text-[10px] font-medium text-emerald-700">
                         used {tl.usage_count}×
                       </span>
@@ -468,6 +490,209 @@ export function HabitInsightsPanel({ refreshSignal = 0, onNotify }: Props) {
           )}
         </div>
       </section>
+      </>
+      )}
+
+      {/* 6. Adaptive Chronotype & Energy Heatmap */}
+      {showHabits && chrono && (
+        <section className="space-y-3 rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#18181B]">
+              <Flame className="h-4 w-4 text-amber-500" /> Energy &amp; Promise Heatmap
+            </h3>
+            <p className="text-[11px] text-[#71717A]">{chrono.insight}</p>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {chrono.buckets.map((b) => {
+              const tone =
+                b.risk_level === 'peak'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : b.risk_level === 'danger'
+                    ? 'border-rose-200 bg-rose-50 text-rose-900'
+                    : 'border-[#EAE7E1] bg-[#FAF9F6] text-[#18181B]'
+              return (
+                <div key={b.key} className={`rounded-2xl border p-3 ${tone}`}>
+                  <div className="text-[10px] font-bold uppercase tracking-wider opacity-75">{b.label}</div>
+                  <div className="mt-1 font-mono text-lg font-extrabold tabular-nums">
+                    {b.completion_rate === null ? '—' : `${b.completion_rate}%`}
+                  </div>
+                  <div className="text-[10px] opacity-75">{b.completed} done · {b.deferred} def</div>
+                  <div className="mt-1 text-[9px] font-semibold uppercase tracking-wide opacity-70">{b.risk_level}</div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 7. Read-Only External Calendar (.ics) Sync & 8. Portable Session Backup */}
+      {showTools && (
+      <>
+      <section className="space-y-3 rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#18181B]">
+              <CalendarPlus className="h-4 w-4 text-sky-600" /> External Calendar Sync (.ics)
+            </h3>
+            <p className="text-[11px] text-[#71717A]">
+              Import Google Calendar, Outlook, or college timetable feeds so Pakka catches overlaps automatically.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={feedBusy}
+            onClick={async () => {
+              setFeedBusy(true)
+              try {
+                const res = await api.addCalendarFeed({ name: 'College Timetable', use_sample: true })
+                onNotify(`Synced ${res.synced_count} external events (${res.collisions_found} overlap${res.collisions_found === 1 ? '' : 's'})!`, 'emerald')
+                loadAll()
+              } finally {
+                setFeedBusy(false)
+              }
+            }}
+            className="rounded-full bg-sky-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
+          >
+            Try Sample .ics
+          </button>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (!feedUrl.trim()) return
+            setFeedBusy(true)
+            try {
+              const res = await api.addCalendarFeed({ name: feedName.trim() || 'External Calendar', url: feedUrl.trim() })
+              setFeedName('')
+              setFeedUrl('')
+              onNotify(`Synced ${res.synced_count} events (${res.collisions_found} overlap${res.collisions_found === 1 ? '' : 's'})`, 'emerald')
+              loadAll()
+            } catch (err) {
+              onNotify(`Sync failed: ${err instanceof Error ? err.message : 'invalid URL'}`, 'coral')
+            } finally {
+              setFeedBusy(false)
+            }
+          }}
+          className="grid grid-cols-1 gap-2 sm:grid-cols-12"
+        >
+          <input
+            value={feedName}
+            onChange={(e) => setFeedName(e.target.value)}
+            placeholder="Label (e.g. Work GCal)"
+            className="rounded-xl border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-2 text-xs outline-none sm:col-span-4"
+          />
+          <input
+            value={feedUrl}
+            onChange={(e) => setFeedUrl(e.target.value)}
+            placeholder="https://calendar.google.com/.../basic.ics"
+            className="rounded-xl border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-2 text-xs outline-none sm:col-span-6"
+          />
+          <button
+            type="submit"
+            disabled={feedBusy || !feedUrl.trim()}
+            className="rounded-xl bg-[#18181B] px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-40 sm:col-span-2"
+          >
+            Sync
+          </button>
+        </form>
+
+        {feeds.length > 0 && (
+          <div className="space-y-1.5">
+            {feeds.map((fd) => (
+              <div key={fd.id} className="flex items-center justify-between gap-2 rounded-xl border border-[#F0EDE8] px-3 py-2 text-xs">
+                <div className="min-w-0">
+                  <span className="font-semibold text-[#18181B]">{fd.name}</span>
+                  <span className="ml-2 text-[11px] text-[#71717A]">{fd.event_count} events</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {fd.url && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const r = await api.syncCalendarFeed(fd.id)
+                        onNotify(`Re-synced ${r.synced_count} events`, 'emerald')
+                        loadAll()
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-1 text-[10px] font-semibold text-[#18181B]"
+                    >
+                      <RefreshCw className="h-3 w-3" /> Sync
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.deleteCalendarFeed(fd.id)
+                      onNotify(`Removed ${fd.name}`, 'neutral')
+                      loadAll()
+                    }}
+                    className="rounded-full p-1 text-[#A1A1AA] hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 8. Portable Session Backup & Restore (JSON) */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft">
+        <div>
+          <h3 className="text-sm font-bold text-[#18181B]">Backup &amp; Restore</h3>
+          <p className="text-[11px] text-[#71717A]">
+            Download your promises, contacts, rules, and forged tools as one private JSON file.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              const bundle = await api.exportSession()
+              const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' })
+              const url = URL.createObjectURL(blob)
+              const a = document.createElement('a')
+              a.href = url
+              a.download = `pakka-backup-${new Date().toISOString().slice(0, 10)}.json`
+              a.click()
+              URL.revokeObjectURL(url)
+              onNotify('Backup exported!', 'emerald')
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#18181B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+          >
+            <Download className="h-3.5 w-3.5" /> Export JSON
+          </button>
+          <input
+            ref={importRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={async (e) => {
+              const f = e.target.files?.[0]
+              if (!f) return
+              try {
+                const parsed = JSON.parse(await f.text())
+                const res = await api.importSession(parsed, true)
+                onNotify(`Restored ${res.imported.commitments || 0} tasks & ${res.imported.custom_tools || 0} tools!`, 'emerald')
+                loadAll()
+              } catch (err) {
+                onNotify(`Import failed: ${err instanceof Error ? err.message : 'invalid JSON'}`, 'coral')
+              }
+              e.target.value = ''
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => importRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#18181B] hover:bg-zinc-50"
+          >
+            <Upload className="h-3.5 w-3.5" /> Import
+          </button>
+        </div>
+      </section>
+      </>
+      )}
     </div>
   )
 }

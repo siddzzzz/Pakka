@@ -24,9 +24,12 @@ interface Props {
   languages: LanguageInfo[]
   defaultLang: string
   onRefresh: () => void
+  section?: 'tools' | 'voice' | 'all'
 }
 
-export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }: Props) {
+export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh, section = 'all' }: Props) {
+  const showTools = section === 'all' || section === 'tools'
+  const showVoice = section === 'all' || section === 'voice'
   const [lang, setLang] = useState(defaultLang)
   const [useClone, setUseClone] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -255,7 +258,9 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
 
   return (
     <div className="space-y-5">
-      {/* Card 1: Nightly Spoken Debrief */}
+      {/* Card 1: Nightly Spoken Debrief & Card 2: Future-You Voice Clone */}
+      {showVoice && (
+      <>
       <section className="animate-slide-up rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft sm:p-6">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -390,8 +395,11 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
         {cloneMsg && <div className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{cloneMsg}</div>}
         {cloneErr && <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{cloneErr}</div>}
       </section>
+      </>
+      )}
 
       {/* Card 3: Inbox Auto-Schedule (Read-only Gmail IMAP or Sample Inbox) */}
+      {showTools && (
       <section className="animate-slide-up rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -474,8 +482,11 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
           </div>
         )}
       </section>
+      )}
 
-      {/* Card 4: Prism vs. Token Factory Speed Race */}
+      {/* Card 4: Speed Race, Card 5: Under the Hood, Card 6: Isolated Session */}
+      {showVoice && (
+      <>
       <section className="animate-slide-up rounded-3xl border border-[#EAE7E1] bg-white p-5 shadow-soft sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -590,7 +601,9 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
               <h2 className="text-sm font-bold text-[#18181B]">Under the Hood · Sarvam AI</h2>
               <p className="text-xs text-[#71717A]">
                 {telemetry
-                  ? `${telemetry.active_products} of ${telemetry.total_products} products active · ${telemetry.total_calls} live calls`
+                  ? telemetry.total_calls === 0
+                    ? `${telemetry.total_products} Sarvam AI products integrated · ready for live calls`
+                    : `${telemetry.active_products} of ${telemetry.total_products} products active this session · ${telemetry.total_calls} live calls`
                   : 'Loading live stats…'}
               </p>
             </div>
@@ -710,6 +723,8 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh }
         </div>
         {sessionMsg && <p className="mt-2.5 text-xs font-medium text-emerald-700">{sessionMsg}</p>}
       </section>
+      </>
+      )}
     </div>
   )
 }
