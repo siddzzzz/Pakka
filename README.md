@@ -27,7 +27,7 @@
   <img alt="Indian Languages" src="https://img.shields.io/badge/Indian_Languages-10_%2B_English-18181B" />
   <img alt="Prism Eval" src="https://img.shields.io/badge/Prism_Eval-95.2%25_(0%2F20_false_pos)-10B981" />
   <img alt="Audio Privacy" src="https://img.shields.io/badge/Audio_Saved-0_bytes_(RAM_only)-18181B" />
-  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-190_passing-10B981" />
+  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-202_passing-10B981" />
   <img alt="Speak Gate Eval" src="https://img.shields.io/badge/Speak_Gate-96.4%25_(0%2F8_false_int)-10B981" />
   <img alt="Tool Sandbox" src="https://img.shields.io/badge/AST_Sandbox-12%2F12_blocked-18181B" />
 </p>
@@ -66,6 +66,8 @@ Existing to-do apps force manual typing and politely let you hit **Snooze** fore
 | **Mochi Hero Stage — Today Ledger & `No delay` Locks** | **3-Hour Range (`11 AM – 2 PM`) & Mid-Span Overlap** |
 | :---: | :---: |
 | ![Pakka Mochi Blob Hero Stage with live status bubble, Pick Top 3 cap, and No delay bill](docs/mochi-hero-stage.png) | ![Pakka Calendar tomorrow view showing Morning Subah, Afternoon Dopahar, 3-hour Shopping block overlapping Dentist checkup at 12:30 PM](docs/calendar-3h-overlap.png) |
+| **Focus Room, Micro-Steps & Tab-Drift Guard** | **Energy Heatmap, Tool Forge v2 & `.ics` Calendar Sync** |
+| ![Pakka Focus Room modal with Mochi countdown ring, micro-steps checklist, and Tab-Drift Guard](docs/focus-room.png) | ![Pakka Insights showing Tool Forge v2 auto-triggers, Energy and Promise Heatmap, External .ics Calendar Sync, and JSON Backup](docs/energy-heatmap-sync.png) |
 | **Self-Designing Agent Tool Forge (`split_bill`, `pomodoro_split`)** | **Morning 3-Promise Cap (`Pick Top 3`)** |
 | ![Pakka Insights Agent Tool Forge showing sandboxed split_bill Python code and usage count](docs/tool-forge-insights.png) | ![Pakka Morning 3-Promise Cap triage modal to pick top 3 promises](docs/morning-triage.png) |
 | **Virtual IST Test Clock (`9:00 PM` Reminder + `Overdue`)** | **Mobile Mochi Experience (`390×844`)** |
@@ -85,11 +87,11 @@ Existing to-do apps force manual typing and politely let you hit **Snooze** fore
 
 ## Try It in 60 Seconds
 
-1. Open **[pakka-indol.vercel.app](https://pakka-indol.vercel.app)** *(live API: [health](https://pakka-api-oz62.onrender.com/api/health) · [Swagger docs](https://pakka-api-oz62.onrender.com/docs))*. Every browser gets its own isolated private session.
-2. Click **Demo** (top right) for an instant, **zero-API-cost** sample day (chatter, polite filler, `No delay` bill, outbound deck, inbound rent receipt, 10 AM overlap, and saved note).
-3. Open **Calendar** → tap **Tmrw** to see the side-by-side **10:00 AM IST** overlap and click **Auto-Resolve Overlap**.
-4. Expand any card to **Copy**, open **WhatsApp** / **Google Calendar**, download **`.ics`**, **Translate** into 10 Indian languages (with deterministic number integrity verification), or click **Defer** twice to trigger the **60s Reset**.
-5. Open **Insights** to play the **9 PM Daily Debrief** (`Bulbul v3`), record a **10s Voice Clone** (`Content Studio`), test the live **Cowork Managed Agent**, or race **Prism vs. Token Factory**.
+1. Open **[pakka-indol.vercel.app](https://pakka-indol.vercel.app)** *(live API: [health](https://pakka-api-oz62.onrender.com/api/health) · [Swagger docs](https://pakka-api-oz62.onrender.com/docs))*. A first-time **How to Use** guide pops up with quick sample prompts (reopen anytime via **`?`** in the header). Every browser gets its own isolated private session.
+2. Click **Load 1-Click Demo (Free)** (or **Demo** in the top right) for an instant, **zero-API-cost** sample day (chatter, polite filler, `No delay` bill, outbound deck, inbound rent receipt, 10 AM overlap, daily DSA habit, and chronotype history).
+3. Tap **Start Now** on any task to open the **Focus Room** (Mochi countdown ring, `Break Down` micro-steps, and **Tab-Drift Guard**), or tap **Pact** to share a read-only accountability link.
+4. Open **Calendar** → tap **Tmrw** to see the side-by-side **10:00 AM IST** overlap and click **Auto-Resolve Overlap**, or click any empty hour slot to quick-add with a proactive danger-slot warning.
+5. Open **Insights** to explore the **Energy & Promise Heatmap**, **`.ics` Calendar Sync**, **Backup & Restore (JSON)**, **Tool Forge v2**, **9 PM Daily Debrief** (`Bulbul v3`), **10s Voice Clone** (`Content Studio`), **Cowork Managed Agent**, or **Prism vs. Token Factory** Speed Race.
 
 ---
 
@@ -211,6 +213,11 @@ When removing procrastination friction requires a small helper that doesn't exis
 ## Anti-Procrastination Game-Changers & Interactive Experience
 
 - **Mochi Blob Dynamic Hero Stage:** A 60 fps spring-physics 2D companion (`MochiAvatar.tsx`) that reacts to listening, thinking, filler dropped, schedule clashes, `No delay` locks, verified proofs, and cozy night-time debriefs — with a fullscreen **Full Stage** toggle.
+- **Focus Room & Tab-Drift Guard:** Single-task sprint modal with Mochi inside a `5m`/`15m`/`25m`/`50m` SVG countdown ring, `Break Down` micro-steps checklist, an `"I got distracted"` gentle reset, and automatic >20s tab-switch detection with chime + OS desktop notification.
+- **Root-Cause Procrastination Diagnosis:** Four one-tap Circuit Breaker blockers (*Too big*, *Low energy*, *Perfectionism*, *Waiting on someone*) with `Mayura`-translated WhatsApp draft nudges.
+- **Recurring Habits, Streaks & Shareable Pacts:** `daily`/`weekdays`/`weekly`/`monthly` auto-spawning commitments with streak counters and unchecked micro-step carryover, plus public read-only `/?pact=<code>` pages and downloadable PNG accountability cards.
+- **Chronotype Energy Heatmap & Proactive Warnings:** `Morning`/`Afternoon`/`Evening`/`Night` `peak`/`steady`/`danger` win rates inside **Insights**, plus a proactive move-to-peak-slot suggestion when scheduling into a danger window.
+- **External `.ics` Calendar Sync, Tool Forge v2, PWA & JSON Backup:** Pure-Python RFC 5545 `.ics` feed sync with bidirectional collision checks, event-triggered Tool Forge hooks (`on_defer`, `on_complete`, `on_morning`) with read-only day context `ctx`, installable PWA + desktop reminder chimes, full inline CRUD with 7s Undo, `POST /api/webhook/quick-capture`, and portable JSON Export/Import.
 - **7 Habit-Breaking Tools** ([`game_changers.py`](backend/services/game_changers.py)): Private **Promise Score** & Bilateral Trust Memory, **Excuses Mirror** (categorized deferral patterns in the 9 PM debrief), **Proof-to-Unlock** (`Document AI` + `Sarvam Prism` verification), **Morning 3-Promise Cap** triage (`Pick Top 3`), **One-Tap Voice Note MP3** (`Mayura` + `Bulbul v3`), **Live Free-Gap Matcher**, and **Loop in a Friend / 5-Min Body-Doubling** check-ins.
 - **Virtual IST Test Clock & `Clear All`:** Shift simulated time inside Pakka (`+15 min`, `+1 hr`, `5:45 PM T-15`, `9:00 PM Debrief`, `Tmrw 9:45 AM`) with a live amber banner across Header, Calendar's moving red line, `Overdue` badges, and Mochi's night mode — then snap back with **Sync Real Time**.
 - **Voice Latency & Action Optimization:** 300-second search cache (`0 ms` repeats), `1.8s` RSS cap (skips slow web fetches on instant deep-link lookups), `model`-pinned `Sarvam 105B` CoT in a single turn, concise `<= 135 char` Bulbul speech trimming (cuts TTS wait ~2×), and proactive browser audio unlocking so spoken replies play reliably without silence.
@@ -235,7 +242,7 @@ flowchart LR
   PRISM -.->|Speed Race| TF[Token Factory<br/>Qwen · Gemma · DeepSeek]
 ```
 
-- **Modular FastAPI layout:** Domain routers live cleanly under [`backend/routers/`](backend/routers/) (`tools.py`, `contacts.py`, `game_changers.py`) mounted from `backend/main.py`.
+- **Modular FastAPI layout:** Domain routers live cleanly under [`backend/routers/`](backend/routers/) (`execution.py`, `tools.py`, `contacts.py`, `game_changers.py`) mounted from `backend/main.py`.
 - **Plain code enforces all rules:** Dates, Indian time-of-day slots (`subah` `09:00`, `dopahar` `14:00`, `shaam` `18:00`, `raat`/`dinner` `21:00`, explicit clock always wins), multi-hour ranges & true interval overlap detection, `No delay` protection, subject-match merge guards, translation number checks, AST tool sandboxing, and TTS sanitization run strictly in Python.
 - **Privacy & safety by default:** 0 bytes of audio written to disk; per-browser `localStorage` session isolation (`X-Pakka-Session`); per-IP rate limiting (`20/min`) and daily cap (`200/day`); no auto-send or auto-pay.
 
@@ -274,7 +281,7 @@ npm run dev -- --port 5199
 # Open http://localhost:5199 (Swagger API docs: http://localhost:8765/docs)
 
 # Verification commands
-python -m unittest discover -s tests -v         # 190 offline unit & API tests
+python -m unittest discover -s tests -v         # 202 offline unit & API tests
 python evals/run_eval.py --saved                 # Re-score 42-case Prism eval + 5-lang audio (0 credits)
 python evals/run_brain_eval.py --saved           # Re-score 28-case CoT/Speak-Gate/Sandbox eval (0 credits)
 python scripts/audit_score.py                    # Local Sarvam-powered rubric self-audit
@@ -287,7 +294,7 @@ Every push to `main` runs **GitHub Actions CI** ([`.github/workflows/ci.yml`](.g
 
 ## Known Limits & Honest Disclosures
 
-- **Render free tier cold starts & ephemeral SQLite:** The live API sleeps after 15 minutes of inactivity (~30–50s wake-up) and SQLite resets on redeploy (each browser gets its own isolated session while running).
+- **Render free tier cold starts & ephemeral SQLite:** The live API sleeps after 15 minutes of inactivity (~30–50s wake-up) and SQLite resets on redeploy (each browser gets its own isolated session while running). Use **Insights → Backup & Restore (JSON)** anytime to preserve your tasks, contacts, rules, and forged tools across redeploys.
 - **Text eval vs. real noisy rooms:** The 42-case eval is text-based, and the 5-language audio round-trip used clean `Bulbul v3` speech rather than noisy multi-speaker room microphones.
 - **No silent auto-execution:** Pakka cannot pay UPI bills, send WhatsApp/emails, or read banks directly — it stages safe links for manual approval.
 - **Live voice agent (`Samvaad`):** `WS /ws/voice-agent/{id}` works out of the box with `sarvam-105b-conversations` + `Bulbul v3`; dedicated hosted Samvaad requires optional workspace env IDs.
