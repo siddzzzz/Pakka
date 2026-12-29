@@ -15,11 +15,11 @@
 
 <p align="center">
   <a href="https://pakka-indol.vercel.app"><b>Open the live app →</b></a> ·
-  <a href="docs/pakka-demo.mp4">Watch the 43s narrated demo (Bulbul v3)</a> ·
+  <a href="docs/pakka-final-demo.mp4"><b>Watch the 2:33 final demo (Mochi + Bulbul v4-flash)</b></a> ·
+  <a href="#what-makes-pakka-different-ast-sandboxed-tool-forge">AST Sandbox</a> ·
   <a href="#why-pakka-is-not-an-ordinary-scheduler">Why not a scheduler?</a> ·
   <a href="#complete-feature-map">All features</a> ·
-  <a href="#live-benchmarks-and-eval-results">Evals &amp; latency</a> ·
-  <a href="#how-sarvam-is-used">Sarvam stack</a>
+  <a href="#live-benchmarks-and-eval-results">Evals</a>
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
   <img alt="Prism Eval" src="https://img.shields.io/badge/Prism_Eval-95.2%25_(0%2F20_false_pos)-10B981" />
   <img alt="Speak Gate Eval" src="https://img.shields.io/badge/Speak_Gate-96.4%25_(0%2F8_false_int)-10B981" />
   <img alt="Audio Privacy" src="https://img.shields.io/badge/Audio_Saved-0_bytes_(RAM_only)-18181B" />
-  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-203_passing-10B981" />
+  <img alt="Tests Passing" src="https://img.shields.io/badge/tests-204_passing-10B981" />
   <img alt="Tool Sandbox" src="https://img.shields.io/badge/AST_Sandbox-12%2F12_blocked-18181B" />
 </p>
 
@@ -41,9 +41,27 @@
 </p>
 
 <p align="center">
-  <a href="docs/pakka-demo.mp4"><img src="docs/pakka-demo.webp" alt="Pakka 43-second narrated product walkthrough (click for MP4 with real Bulbul v3 voiceover)" width="100%" /></a><br/>
-  <sub>Click the preview above to play <b><code>docs/pakka-demo.mp4</code></b> (43 s, narrated end-to-end by <b>Sarvam Bulbul v3</b>).</sub>
+  <a href="docs/pakka-final-demo.mp4"><img src="docs/pakka-demo.webp" alt="Pakka narrated product walkthrough (click for 2:33 final demo MP4 with expressive Mochi voiceover)" width="100%" /></a><br/>
+  <sub>Click above for the <b><code>docs/pakka-final-demo.mp4</code></b> (<b>2:33</b>, roaming Mochi with expressive <b>Bulbul v4-flash</b> voices) · Also available: <a href="docs/pakka-mochi-showcase.mp4">65s Mochi showcase</a> &amp; <a href="docs/pakka-demo.mp4">65s narrated walkthrough</a>.</sub>
 </p>
+
+---
+
+## What Makes Pakka Different: AST-Sandboxed Tool Forge
+
+Most AI apps are **locked inside a fixed list of hardcoded tools** — the moment you ask for something slightly outside the template, they apologize or hallucinate. On the other extreme, letting an LLM run raw `exec()` on a server is a security nightmare.
+
+**Pakka solves both.** When removing procrastination friction requires a small helper that doesn't exist yet (splitting a group dinner with tip, calculating EMI/GST/study timers, building custom `https://` launchers, or running a personal rule every time you defer a task), **Mochi writes, validates, saves, and executes its own reusable Python tool inside a strict AST Security Sandbox** ([`tool_forge.py`](backend/services/tool_forge.py)):
+
+| Sandbox Layer | What It Guarantees | Live Eval Result |
+| --- | --- | :---: |
+| **AST Allowlist Validation** | Parses Python into an Abstract Syntax Tree *before* saving or running — rejects forbidden AST nodes, imports, and attributes statically | **`12 / 12` attack classes blocked** (`os`, `sys`, `subprocess`, `socket`, `open()`, `eval()`, `exec()`, `getattr()`, `__class__` dunder traversal) |
+| **Pure Stdlib Only** | Permits only safe math/logic modules (`math`, `datetime`, `re`, `json`, `statistics`, `decimal`, `fractions`) or validated `https://` URL templates | **`4 / 4` safe helpers allowed & executed in 1 turn** |
+| **Read-Only Day Context (`ctx`)** | 2-arg `def run(args, ctx):` receives safe read-only snapshots (`now_ist`, `today_tasks`, `overdue_count`, `completed_today`, `open_count`) — **never** write access to your DB or disk | Backwards-compatible with 1-arg `def run(args):` |
+| **Lifecycle Event Hooks** | Forged tools can run automatically on `on_defer`, `on_complete`, or `on_morning` — not just manually | Seeded demo hook `daily_focus_plan` fires live on defer |
+| **Full Human Transparency** | Every tool appears under **Insights → Tools & Sync → Agent Tool Forge** with its run count, collapsible Python source, **Copy**, interactive JSON **`Run Test`**, and **Delete** | Zero black-box code execution |
+
+> **Why this matters for stopping procrastination:** every user's friction looks different. Instead of shipping a bloated app trying to guess 100 edge cases, Pakka **safely extends itself around your real blockers** — while keeping every line of AI-authored code sandboxed, readable, and under your control.
 
 ---
 
@@ -277,7 +295,7 @@ cd frontend && npm install && npm run dev -- --port 5199
 # Open http://localhost:5199 (Swagger API docs: http://localhost:8765/docs)
 
 # Verification commands
-python -m unittest discover -s tests -v         # 203 offline unit & API tests
+python -m unittest discover -s tests -v         # 204 offline unit & API tests
 python evals/run_eval.py --saved                 # Re-score 42-case Prism eval + 5-lang audio (0 credits)
 python evals/run_brain_eval.py --saved           # Re-score 28-case CoT/Speak-Gate/Sandbox eval (0 credits)
 python scripts/audit_score.py                    # Local Sarvam-powered rubric self-audit
@@ -290,7 +308,7 @@ Every push to `main` runs **GitHub Actions CI** ([`.github/workflows/ci.yml`](.g
 
 ## Known Limits & Honest Disclosures
 
-- **Render free tier cold starts & ephemeral SQLite:** The live API sleeps after 15 minutes of inactivity (~30–50s wake-up) and SQLite resets on redeploy (each browser gets its own isolated session while running). Use **Insights → Tools & Sync → Backup & Restore (JSON)** anytime to preserve your tasks, contacts, rules, and forged tools across redeploys.
+- **Render free tier cold starts & ephemeral SQLite:** The live API supports UptimeRobot keep-alive pings (`GET` and `HEAD` `200 OK` on `/`, `/health`, `/ping`, and `/api/health` with zero DB overhead on `HEAD`). SQLite resets on redeploy (each browser gets its own isolated session while running); use **Insights → Tools & Sync → Backup & Restore (JSON)** anytime to preserve your tasks, contacts, rules, and forged tools across redeploys.
 - **Text eval vs. real noisy rooms:** The 42-case eval is text-based, and the 5-language audio round-trip used clean `Bulbul v3` speech rather than noisy multi-speaker room microphones.
 - **No silent auto-execution:** Pakka cannot pay UPI bills, send WhatsApp/emails, or read banks directly — it stages safe links for manual approval.
 - **Live voice agent (`Samvaad`):** `WS /ws/voice-agent/{id}` works out of the box with `sarvam-105b-conversations` + `Bulbul v3`; dedicated hosted Samvaad requires optional workspace env IDs.
