@@ -441,7 +441,7 @@ class TestSecurityAndOutputGuardrails(unittest.TestCase):
         self.assertNotIn("**", cleaned)
         self.assertNotIn("<b>", cleaned)
         self.assertNotIn("https://", cleaned)
-        self.assertIn("rupees 2,450", cleaned)
+        self.assertIn("₹2,450", cleaned)
         self.assertIn("the link", cleaned)
 
     def test_translation_integrity_detects_dropped_numbers(self) -> None:

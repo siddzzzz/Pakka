@@ -317,6 +317,41 @@ class TestExecutionAndV2Features(unittest.TestCase):
         finally:
             current_session_id.reset(token)
 
+    def test_tts_brand_pronunciation_and_voice_preference(self) -> None:
+        from backend.services.tts_service import sanitize_text_for_tts
+
+        hi = sanitize_text_for_tts("Hi from Pakka and Mochi! Bill ₹2,450", language_code="hi-IN")
+        self.assertIn("पक्का", hi)
+        self.assertIn("मोची", hi)
+        self.assertIn("₹2,450", hi)
+        en = sanitize_text_for_tts("Hi from Pakka and Mochi!", language_code="en-IN")
+        self.assertIn("Pakka", en)
+        self.assertIn("Mochi", en)
+
+        get_r = self.client.get("/api/voice/preference", headers=self.hdr)
+        self.assertEqual(get_r.status_code, 200)
+        self.assertTrue(len(get_r.json()["voices"]) >= 4)
+
+        post_r = self.client.post("/api/voice/preference", headers=self.hdr, json={"speaker": "priya"})
+        self.assertEqual(post_r.status_code, 200)
+        self.assertEqual(post_r.json()["speaker"], "priya")
+
+        check_r = self.client.get("/api/voice/preference", headers=self.hdr)
+        self.assertEqual(check_r.json()["speaker"], "priya")
+
+        with patch(
+            "backend.services.tts_service.synthesize_speech",
+            return_value={"audio_base64": "YWJj", "format": "mp3", "engine": "bulbul:v3"},
+        ) as mock_tts:
+            p1 = self.client.post("/api/voice/preview", headers=self.hdr, json={"speaker": "neha", "language_code": "hi-IN"})
+            self.assertEqual(p1.status_code, 200)
+            self.assertFalse(p1.json()["cached"])
+            self.assertEqual(p1.json()["audio_base64"], "YWJj")
+            p2 = self.client.post("/api/voice/preview", headers=self.hdr, json={"speaker": "neha", "language_code": "hi-IN"})
+            self.assertEqual(p2.status_code, 200)
+            self.assertTrue(p2.json()["cached"])
+            self.assertEqual(mock_tts.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

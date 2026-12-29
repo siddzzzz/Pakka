@@ -99,6 +99,18 @@ SUPPORTED_LANGUAGES: List[Dict[str, str]] = [
 
 LANGUAGE_MAP: Dict[str, Dict[str, str]] = {lang["code"]: lang for lang in SUPPORTED_LANGUAGES}
 
+BULBUL_VOICES: List[Dict[str, str]] = [
+    {"id": "shubh", "label": "Shubh", "style": "Warm · Default"},
+    {"id": "priya", "label": "Priya", "style": "Clear · Friendly"},
+    {"id": "rahul", "label": "Rahul", "style": "Calm · Steady"},
+    {"id": "neha", "label": "Neha", "style": "Bright · Energetic"},
+    {"id": "pooja", "label": "Pooja", "style": "Soft · Polite"},
+    {"id": "rohan", "label": "Rohan", "style": "Crisp · Direct"},
+    {"id": "kavya", "label": "Kavya", "style": "Warm · Conversational"},
+    {"id": "dev", "label": "Dev", "style": "Grounded · Coach"},
+]
+VALID_BULBUL_VOICE_IDS = {v["id"] for v in BULBUL_VOICES}
+
 PRISM_THRESHOLDS: Dict[str, float] = {
     "hard": 0.80,
     "soft": 0.40,

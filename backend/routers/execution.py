@@ -423,3 +423,57 @@ async def webhook_quick_capture(payload: Dict[str, Any], db: Session = Depends(g
         current_session_id.reset(tok)
     await ws_manager.broadcast({"type": "INGEST_UPDATE", "data": {"source": "webhook"}}, session_id=sid)
     return {"ok": True, "session_id": sid, **res}
+
+
+@router.get("/voice/preference")
+def get_voice_preference():
+    from backend.config import BULBUL_VOICES
+    from backend.services.tts_service import get_session_voice
+
+    return {"speaker": get_session_voice(), "voices": BULBUL_VOICES}
+
+
+@router.post("/voice/preference")
+def set_voice_preference(payload: Dict[str, Any]):
+    from backend.config import BULBUL_VOICES
+    from backend.services.tts_service import set_session_voice
+
+    speaker = set_session_voice(str(payload.get("speaker") or "shubh"))
+    return {"speaker": speaker, "voices": BULBUL_VOICES}
+
+
+_VOICE_PREVIEW_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+@router.post("/voice/preview")
+def preview_voice(payload: Dict[str, Any], request: Request):
+    from backend.config import VALID_BULBUL_VOICE_IDS, settings
+    from backend.services.limits import check_and_record_paid_call
+    from backend.services.tts_service import get_session_voice, synthesize_speech
+
+    raw_sp = str(payload.get("speaker") or get_session_voice() or settings.sarvam_bulbul_speaker).strip().lower()
+    speaker = raw_sp if raw_sp in VALID_BULBUL_VOICE_IDS else settings.sarvam_bulbul_speaker
+    lang = str(payload.get("language_code") or "hi-IN")
+    cache_key = f"{speaker}:{lang}"
+    if cache_key in _VOICE_PREVIEW_CACHE:
+        return {**_VOICE_PREVIEW_CACHE[cache_key], "cached": True}
+
+    check_and_record_paid_call(request, units=1)
+    sample = (
+        "नमस्ते! मैं मोची हूँ — आज जो वादा किया है, उसे मिलकर पूरा करते हैं।"
+        if lang == "hi-IN"
+        else "Hi, I'm Mochi! Let's finish what matters today without snoozing."
+    )
+    res = synthesize_speech(sample, language_code=lang, speaker=speaker)
+    out = {
+        "speaker": speaker,
+        "language_code": lang,
+        "audio_base64": res.get("audio_base64"),
+        "audio_format": res.get("format", "mp3"),
+        "engine": res.get("engine"),
+        "sample_text": sample,
+        "cached": False,
+    }
+    if out["audio_base64"]:
+        _VOICE_PREVIEW_CACHE[cache_key] = out
+    return out

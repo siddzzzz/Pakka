@@ -52,7 +52,7 @@ class TestTTSSanitizer(unittest.TestCase):
     def test_caps_very_long_tts_input(self) -> None:
         clean = sanitize_text_for_tts("a " * 900)
         self.assertLessEqual(len(clean), 1400)
-        self.assertIn("rupees 500", sanitize_text_for_tts("Pay ₹500 now"))
+        self.assertIn("₹500", sanitize_text_for_tts("Pay ₹500 now"))
         self.assertIn("the link", sanitize_text_for_tts("Open https://example.com/pay"))
 
 
