@@ -47,26 +47,26 @@ ACTS: List[Dict[str, Any]] = [
         "mood": "talk",
         "nav": "Today",
         "speaker": "shubh_enhi_ads",
-        "language_code": "en-IN",
+        "language_code": "hi-IN",
         "temperature": 0.86,
         "pitch": 0.08,
         "pace": 1.18,
         "loudness": 1.14,
-        "text": "Let's be honest — scheduling a task takes five seconds. Actually finishing it? That's where every app gives up. I'm Mochi inside Pakka, and I help you stop procrastinating and get things done!",
-        "caption": "Scheduling takes 5 seconds. Actually finishing is the hard part — meet Mochi in Pakka!",
+        "text": "Namaste! Main hoon मोची — पक्का ke andar! Schedule banana aasaan hai, par kaam पूरा karna? That's the real fight! Chaliye dekhte hain kaise!",
+        "caption": "Namaste! I’m Mochi in Pakka — scheduling is easy, actually finishing is the hard part!",
     },
     {
         "id": "02_schedule",
         "mood": "listen",
         "nav": "Today",
-        "speaker": "shubh_en_narration",
-        "language_code": "en-IN",
-        "temperature": 0.82,
-        "pitch": 0.05,
+        "speaker": "shubh_enhi_companion",
+        "language_code": "hi-IN",
+        "temperature": 0.84,
+        "pitch": 0.06,
         "pace": 1.16,
-        "loudness": 1.10,
-        "text": "Say your whole day out loud in Hindi, Hinglish, or ten Indian languages! I catch a three-hour shopping block from eleven to two, and Rohan's pitch deck at six — all in memory, zero audio saved!",
-        "caption": "Speak naturally — 11 AM–2 PM Shopping (3h) + 6 PM Pitch Deck saved cleanly (0B audio stored).",
+        "loudness": 1.12,
+        "text": "Apna poora din bas bol dijiye — Hindi, Hinglish, ya das Indian languages mein! Kal gyarah se do baje shopping, aur shaam cheh baje Rohan ka pitch deck — zero audio saved!",
+        "caption": "Speak in Hindi, Hinglish, or 10 Indian languages — 11 AM–2 PM Shopping + 6 PM Pitch Deck (0B saved).",
     },
     {
         "id": "03_filler",
@@ -78,46 +78,46 @@ ACTS: List[Dict[str, Any]] = [
         "pitch": 0.12,
         "pace": 1.20,
         "loudness": 1.15,
-        "text": "Arey! 'Haan yaar, kal पक्का milte hain!' — yeh sirf polite filler hai! Sarvam Prism isey seventy-four milliseconds mein drop kar deta hai, aur chaho toh ek tap mein Keep bhi kar sakte ho!",
+        "text": "Arey! 'Haan yaar, kal पक्का milte hain!' — yeh sirf polite filler hai! Sarvam Prism isey seventy-four milliseconds mein drop karta hai, aur chaho toh ek tap mein Keep bhi kar sakte ho!",
         "caption": "Polite filler swatted in 74 ms (0/20 false positives) — with 1-tap Keep rescue anytime.",
     },
     {
         "id": "04_overlap",
         "mood": "clash",
         "nav": "Calendar",
-        "speaker": "shubh_en_sports",
-        "language_code": "en-IN",
+        "speaker": "shubh_enhi_ads",
+        "language_code": "hi-IN",
         "temperature": 0.88,
-        "pitch": 0.12,
+        "pitch": 0.10,
         "pace": 1.18,
         "loudness": 1.16,
-        "text": "Heads up! Your three-hour shopping trip collides with the dentist at twelve thirty! I keep both saved side by side, check with you first, slide it to four PM, and draft the reschedule message automatically!",
-        "caption": "True interval overlap spotted — both stay saved, shifted to 4 PM with auto-drafted message!",
+        "text": "Heads up! Shopping aur dentist barah tees par crash kar rahe hain! Main dono save rakhta hoon, aapse poochhta hoon, chaar baje shift karta hoon, aur WhatsApp draft bhi ready!",
+        "caption": "True overlap spotted — both stay saved, asks you first, shifts to 4 PM & drafts WhatsApp!",
     },
     {
         "id": "05_guard",
         "mood": "nodelay",
         "nav": "Today",
-        "speaker": "shubh_en_recovery",
-        "language_code": "en-IN",
-        "temperature": 0.84,
+        "speaker": "shubh_hi_recovery",
+        "language_code": "hi-IN",
+        "temperature": 0.85,
         "pitch": -0.04,
-        "pace": 1.12,
+        "pace": 1.14,
         "loudness": 1.18,
-        "text": "Now watch the reschedule guard! Normal tasks can shift once when you explain why — and I check consistently across voice, calendar, and defer. Critical tasks like your electricity bill or interview? Nope! Delay blocked — straight into a sixty-second reset!",
-        "caption": "Unified 3-way guard: asks why on normal reschedules; blocks delays on critical bills & interviews!",
+        "text": "Ek zaroori baat — agar AI aapka har kaam khud kar de, toh insaan aur lazy ho jaata hai! Isliye पक्का mein hai Smart Blocker! Normal task ek baar poochh kar shift hota hai, par बिजली का bill ya interview? बिलकुल नहीं! Yahan aapko khud pehle sixty seconds mein shuru karna padega!",
+        "caption": "Smart Anti-Laziness Blocker: AI won’t do it all — after triggers, YOU take the first step (60s Reset)!",
     },
     {
         "id": "06_research",
         "mood": "talk",
         "nav": "Today",
-        "speaker": "shubh_en_ads",
-        "language_code": "en-IN",
+        "speaker": "shubh_enhi_ads",
+        "language_code": "hi-IN",
         "temperature": 0.86,
         "pitch": 0.08,
-        "pace": 1.15,
+        "pace": 1.16,
         "loudness": 1.14,
-        "text": "Need help prepping for a Sarvam AI job interview? Just ask! I run live web research, organize core topics and mock questions, and generate a clean Markdown prep doc you can download in one click!",
+        "text": "Sarvam AI job interview ke liye prep chahiye? Bas boliye! Live web research, core topics, aur mock questions ke saath ek downloadable prep doc — ek click mein ready!",
         "caption": "Live web research → downloadable Sarvam AI Interview Prep Doc (.md) generated in 1 click!",
     },
     {
@@ -151,13 +151,13 @@ ACTS: List[Dict[str, Any]] = [
         "id": "09_forge",
         "mood": "talk",
         "nav": "Insights",
-        "speaker": "shubh_en_ads",
-        "language_code": "en-IN",
-        "temperature": 0.85,
-        "pitch": 0.07,
+        "speaker": "shubh_enhi_ads",
+        "language_code": "hi-IN",
+        "temperature": 0.86,
+        "pitch": 0.08,
         "pace": 1.16,
         "loudness": 1.14,
-        "text": "Missing a helper? I build my own tools inside an AST-sandboxed Tool Forge! Ask to split a twenty-four-fifty rupee dinner with tip — I write safe Python, run it live, and block twelve out of twelve dangerous attacks!",
+        "text": "Koi helper missing hai? Main AST-sandbox ke andar apna safe Python tool khud bana leta hoon! Dinner split kijiye tip ke saath — result six seventy-three rupees, aur twelve out of twelve dangerous attacks blocked!",
         "caption": "AST-Sandboxed Tool Forge v2: auto-writes & tests safe Python tools (12/12 attacks blocked).",
     },
     {
@@ -178,13 +178,13 @@ ACTS: List[Dict[str, Any]] = [
         "id": "11_languages",
         "mood": "listen",
         "nav": "Insights",
-        "speaker": "shubh_en_narration",
-        "language_code": "en-IN",
-        "temperature": 0.84,
-        "pitch": 0.07,
+        "speaker": "shubh_enhi_companion",
+        "language_code": "hi-IN",
+        "temperature": 0.86,
+        "pitch": 0.08,
         "pace": 1.16,
-        "loudness": 1.12,
-        "text": "Built natively for India: ten Indian languages plus English with Saaras auto-detect, Mayura translation with number checks, eight selectable Bulbul voices with instant preview, and a ninety-six percent silent speak gate during family chat!",
+        "loudness": 1.14,
+        "text": "Das Indian languages plus English — Saaras auto-detect, Mayura translation with number checks, aath Bulbul voices with Preview, aur family chat mein ninety-six percent silent speak gate!",
         "caption": "10 Indian languages + English · 8 Bulbul voices + Preview · 96.4% ambient speak gate.",
     },
     {
@@ -192,13 +192,13 @@ ACTS: List[Dict[str, Any]] = [
         "mood": "proof",
         "nav": "Today",
         "speaker": "shubh_enhi_ads",
-        "language_code": "en-IN",
+        "language_code": "hi-IN",
         "temperature": 0.88,
         "pitch": 0.10,
         "pace": 1.16,
         "loudness": 1.16,
-        "text": "Two hundred and three passing tests, all eleven Sarvam AI products working live, and a one-click free demo! Visit pakka hyphen indol dot vercel dot app today — and let's actually finish what we start!",
-        "caption": "pakka-indol.vercel.app · 11/11 Sarvam AI Products · 203 Passing Tests · 1-Click Free Demo!",
+        "text": "Two hundred and four passing tests, all eleven Sarvam AI products live, aur one-click free demo! Visit pakka hyphen indol dot vercel dot app — aur chaliye, jo वादा किया है, उसे पूरा करते हैं!",
+        "caption": "pakka-indol.vercel.app · 11/11 Sarvam AI Products · 204 Passing Tests · 1-Click Free Demo!",
     },
 ]
 
@@ -439,11 +439,14 @@ def _build_html(timeline: List[Dict[str, Any]], total_dur: float) -> Path:
     </div>
   </div>
 
-  <!-- ACT 5: Unified 3-Way Reschedule Guard -->
-  <div id="guardWrap" class="card" style="left:110px;top:145px;width:720px;border-color:#FECDD3;">
+  <!-- ACT 5: Smart Anti-Laziness Blocker + Unified 3-Way Reschedule Guard -->
+  <div id="guardWrap" class="card" style="left:110px;top:128px;width:720px;border-color:#FECDD3;">
     <div style="display:flex;justify-content:space-between;align-items:center;">
-      <span class="pill" style="background:#18181B;color:#fff;">🔒 Unified 3-Way Reschedule Guard</span>
+      <span class="pill" style="background:#18181B;color:#fff;">🧠 Smart Anti-Laziness Blocker</span>
       <span class="pill" style="background:#FFF1F2;color:#BE123C;">Voice · Calendar · Defer</span>
+    </div>
+    <div style="margin-top:10px;padding:9px 12px;border-radius:12px;background:#FFFBEB;border:1px solid #FDE68A;font-size:12.5px;font-weight:700;color:#92400E;">
+      Doing every task for you causes more procrastination — after triggers, Pakka forces YOU to start!
     </div>
     <div id="normalRow" style="margin-top:14px;padding:12px 14px;border-radius:14px;background:#FAF9F6;border:1px solid #EAE7E1;display:flex;justify-content:space-between;align-items:center;">
       <div>
@@ -535,7 +538,7 @@ def run(args, ctx):<br/>
   <!-- ACT 12: Outro -->
   <div id="outroWrap" style="position:absolute;left:0;right:0;top:350px;text-align:center;opacity:0;z-index:15;">
     <div style="font-size:52px;font-weight:900;letter-spacing:-0.03em;">pakka-indol.vercel.app</div>
-    <div style="font-size:19px;font-weight:600;color:#52525B;margin-top:6px;">All 11 Sarvam AI Products · 203 Passing Tests · 95.2% Prism · 96.4% Speak Gate</div>
+    <div style="font-size:19px;font-weight:600;color:#52525B;margin-top:6px;">All 11 Sarvam AI Products · 204 Passing Tests · 95.2% Prism · 96.4% Speak Gate</div>
     <div style="margin-top:16px;display:flex;justify-content:center;gap:7px;flex-wrap:wrap;padding:0 90px;">
       <span class="pill" style="background:#18181B;color:#fff;">Dictate</span>
       <span class="pill" style="background:#18181B;color:#fff;">Saaras v4</span>
@@ -717,11 +720,11 @@ window.renderAtTime = function(t) {{
     const bt = 0.45;
     if (p < bt) {{
       mx = 995; my = 315;
-      el('cursor').style.transform = `translate(${{lerp(90, 220, p/bt).toFixed(1)}}px, ${{lerp(480, 345, p/bt).toFixed(1)}}px)`;
+      el('cursor').style.transform = `translate(${{lerp(90, 220, p/bt).toFixed(1)}}px, ${{lerp(490, 385, p/bt).toFixed(1)}}px)`;
       tag = 'CHECKS FIRST';
     }} else {{
-      mx = 995 + Math.sin(t * 28) * 6; my = 335;
-      el('cursor').style.transform = `translate(${{lerp(220, 75, Math.min(1, (p-bt)/0.2)).toFixed(1)}}px, ${{lerp(345, 510, Math.min(1, (p-bt)/0.2)).toFixed(1)}}px)`;
+      mx = 995 + Math.sin(t * 28) * 6; my = 345;
+      el('cursor').style.transform = `translate(${{lerp(220, 75, Math.min(1, (p-bt)/0.2)).toFixed(1)}}px, ${{lerp(385, 520, Math.min(1, (p-bt)/0.2)).toFixed(1)}}px)`;
       el('blockedPill').style.opacity = '1';
       el('speechBubble').style.opacity = '1';
       el('speechBubble').textContent = '“NOPE — 60s Reset first!”';

@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://pakka-indol.vercel.app"><b>Open the live app →</b></a> ·
-  <a href="docs/pakka-final-demo.mp4"><b>Watch the 2:33 final demo (Mochi + Bulbul v4-flash)</b></a> ·
+  <a href="docs/pakka-final-demo.mp4"><b>Watch the 2:16 final demo (Hinglish + Mochi)</b></a> ·
   <a href="#what-makes-pakka-different-ast-sandboxed-tool-forge">AST Sandbox</a> ·
   <a href="#why-pakka-is-not-an-ordinary-scheduler">Why not a scheduler?</a> ·
   <a href="#complete-feature-map">All features</a> ·
@@ -41,8 +41,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/pakka-final-demo.mp4"><img src="docs/pakka-demo.webp" alt="Pakka narrated product walkthrough (click for 2:33 final demo MP4 with expressive Mochi voiceover)" width="100%" /></a><br/>
-  <sub>Click above for the <b><code>docs/pakka-final-demo.mp4</code></b> (<b>2:33</b>, roaming Mochi with expressive <b>Bulbul v4-flash</b> voices) · Also available: <a href="docs/pakka-mochi-showcase.mp4">65s Mochi showcase</a> &amp; <a href="docs/pakka-demo.mp4">65s narrated walkthrough</a>.</sub>
+  <a href="docs/pakka-final-demo.mp4"><img src="docs/pakka-demo.webp" alt="Pakka narrated product walkthrough (click for 2:16 final demo MP4 with expressive Hinglish Mochi voiceover)" width="100%" /></a><br/>
+  <sub>Click above for the <b><code>docs/pakka-final-demo.mp4</code></b> (<b>2:16</b>, Hinglish roaming Mochi + Smart Anti-Laziness Blocker + <b>Bulbul v4-flash</b>) · Also available: <a href="docs/pakka-mochi-showcase.mp4">65s Mochi showcase</a> &amp; <a href="docs/pakka-demo.mp4">65s narrated walkthrough</a>.</sub>
 </p>
 
 ---
