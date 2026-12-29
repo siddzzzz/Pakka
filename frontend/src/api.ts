@@ -523,4 +523,25 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ bundle, replace }),
     }),
+
+  getVoicePreference: () =>
+    req<{ speaker: string; voices: Array<{ id: string; label: string; style: string }> }>('/api/voice/preference'),
+  setVoicePreference: (speaker: string) =>
+    req<{ speaker: string; voices: Array<{ id: string; label: string; style: string }> }>('/api/voice/preference', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ speaker }),
+    }),
+  previewVoice: (speaker: string, language_code = 'hi-IN') =>
+    req<{
+      speaker: string
+      language_code: string
+      audio_base64: string | null
+      audio_format: string
+      cached: boolean
+    }>('/api/voice/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ speaker, language_code }),
+    }),
 }

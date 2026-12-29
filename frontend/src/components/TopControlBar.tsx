@@ -131,15 +131,26 @@ export function TopControlBar({
     <>
       {/* Clean Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-[#EAE7E1]/80 bg-[#FAF9F6]/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-1.5 px-3 py-2.5 sm:gap-2 sm:px-6 sm:py-3">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-1.5 px-3 py-2.5 sm:gap-2 sm:px-6 sm:py-3">
           {/* Brand */}
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-[#18181B] text-xs font-bold text-white shadow-sm sm:h-8 sm:w-8 sm:text-sm">
               P
             </div>
-            <span className="hidden text-lg font-bold tracking-tight text-[#18181B] sm:inline">Pakka</span>
+            <div className="hidden leading-tight sm:block">
+              <div className="flex items-center gap-1.5">
+                <span className="text-base font-bold tracking-tight text-[#18181B]">Pakka</span>
+                <span
+                  className={`h-2 w-2 rounded-full transition ${
+                    wsConnected ? 'bg-emerald-500' : 'bg-zinc-300'
+                  }`}
+                  title={wsConnected ? 'Connected' : 'Reconnecting'}
+                />
+              </div>
+              <p className="hidden text-[10px] font-medium text-[#71717A] lg:block">Keep promises · Drop filler</p>
+            </div>
             <span
-              className={`h-2 w-2 rounded-full transition ${
+              className={`h-2 w-2 rounded-full transition sm:hidden ${
                 wsConnected ? 'bg-emerald-500' : 'bg-zinc-300'
               }`}
               title={wsConnected ? 'Connected' : 'Reconnecting'}
@@ -368,7 +379,7 @@ export function TopControlBar({
         {/* Always-visible banner while virtual clock is active */}
         {devClock?.simulated && (
           <div className="border-t border-amber-200/80 bg-amber-50/95 px-4 py-1.5 text-[11px] text-amber-950">
-            <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-semibold">
                 <Clock className="h-3 w-3 text-amber-700" />
                 Simulated: {fmtFullIst(effectiveNow)}

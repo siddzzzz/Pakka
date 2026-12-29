@@ -37,9 +37,24 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh, 
   const [error, setError] = useState<string | null>(null)
   const [showTech, setShowTech] = useState(true)
 
-  // Content Studio 10s voice-clone recorder state
+  // Content Studio 10s voice-clone & Bulbul voice selector state
   const [voiceReady, setVoiceReady] = useState(false)
   const [voiceId, setVoiceId] = useState<string | null>(null)
+  const [selectedVoice, setSelectedVoice] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('pakka_bulbul_voice') || 'shubh'
+    } catch {
+      return 'shubh'
+    }
+  })
+  const [voiceOptions, setVoiceOptions] = useState<Array<{ id: string; label: string; style: string }>>([
+    { id: 'shubh', label: 'Shubh', style: 'Warm · Default' },
+    { id: 'priya', label: 'Priya', style: 'Clear · Friendly' },
+    { id: 'rahul', label: 'Rahul', style: 'Calm · Steady' },
+    { id: 'neha', label: 'Neha', style: 'Bright · Energetic' },
+  ])
+  const [previewingVoice, setPreviewingVoice] = useState(false)
+  const voiceCacheRef = useRef<Record<string, { b64: string; fmt: string }>>({})
   const [recording, setRecording] = useState(false)
   const [recordSecs, setRecordSecs] = useState(0)
   const [cloning, setCloning] = useState(false)
@@ -83,6 +98,25 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh, 
         setVoiceReady(res.configured)
         setVoiceId(res.voice_id)
         if (res.configured) setUseClone(true)
+      })
+      .catch(() => {})
+    api
+      .getVoicePreference()
+      .then((res) => {
+        if (res.voices?.length) setVoiceOptions(res.voices)
+        const saved = (() => {
+          try {
+            return window.localStorage.getItem('pakka_bulbul_voice')
+          } catch {
+            return null
+          }
+        })()
+        if (saved && saved !== res.speaker) {
+          api.setVoicePreference(saved).catch(() => {})
+          setSelectedVoice(saved)
+        } else if (res.speaker) {
+          setSelectedVoice(res.speaker)
+        }
       })
       .catch(() => {})
     api
@@ -286,6 +320,62 @@ export function SarvamStackView({ telemetry, languages, defaultLang, onRefresh, 
               </option>
             ))}
           </select>
+
+          <select
+            value={selectedVoice}
+            onChange={async (e) => {
+              const next = e.target.value
+              setSelectedVoice(next)
+              try {
+                window.localStorage.setItem('pakka_bulbul_voice', next)
+              } catch {
+                // ignore
+              }
+              await api.setVoicePreference(next).catch(() => {})
+            }}
+            className="rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-[#18181B] outline-none"
+            aria-label="Mochi voice"
+            title="Choose Mochi's Bulbul v3 speaking voice"
+          >
+            {voiceOptions.map((v) => (
+              <option key={v.id} value={v.id}>
+                Voice: {v.label} ({v.style})
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            disabled={previewingVoice}
+            onClick={async () => {
+              const key = `${selectedVoice}:${lang}`
+              const hit = voiceCacheRef.current[key]
+              if (hit) {
+                playBase64Audio(hit.b64, hit.fmt)
+                return
+              }
+              setPreviewingVoice(true)
+              setError(null)
+              try {
+                const res = await api.previewVoice(selectedVoice, lang)
+                if (res.audio_base64) {
+                  voiceCacheRef.current[key] = { b64: res.audio_base64, fmt: res.audio_format || 'mp3' }
+                  playBase64Audio(res.audio_base64, res.audio_format || 'mp3')
+                } else {
+                  setError('Preview unavailable right now — check API key or try again.')
+                }
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Preview unavailable')
+              } finally {
+                setPreviewingVoice(false)
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-full border border-[#EAE7E1] bg-white px-3 py-2 text-xs font-semibold text-[#18181B] transition hover:bg-[#FAF9F6] active:scale-95 disabled:opacity-50"
+            title="Hear a quick sample of the selected Bulbul v3 voice"
+          >
+            {previewingVoice ? <Loader2 className="h-3 w-3 animate-spin" /> : <Volume2 className="h-3 w-3" />}
+            Preview
+          </button>
 
           <label className="flex cursor-pointer items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-[#52525B]">
             <input

@@ -14,6 +14,8 @@ interface Props {
   sttMode: 'auto' | 'dictate' | 'saaras'
   onToggleSttMode: () => void
   assistantReply?: AssistantReply | null
+  lastTranscript?: { text: string; outcome: string; source: 'voice' | 'text' } | null
+  onDismissTranscript?: () => void
   onDismissReply?: () => void
   onSpeakReply?: (question: string) => void
   onContactSaved?: (name: string, phone: string) => Promise<void>
@@ -49,6 +51,8 @@ export function AmbientCapture({
   sttMode,
   onToggleSttMode,
   assistantReply,
+  lastTranscript,
+  onDismissTranscript,
   onDismissReply,
   onSpeakReply,
   onContactSaved,
@@ -139,25 +143,25 @@ export function AmbientCapture({
   return (
     <section className={sectionClasses}>
       {/* Top Status & Focus Stage Toggle */}
-      <div className="relative z-10 flex items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-black/5 bg-white/85 px-2.5 py-1 text-[11px] font-semibold text-[#52525B] shadow-sm backdrop-blur-sm">
+      <div className="relative z-10 flex items-center justify-between gap-1.5">
+        <div className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-black/5 bg-white/85 px-2.5 py-1 text-[10px] font-semibold text-[#52525B] shadow-sm backdrop-blur-sm">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-          <span>{audioPurgedCount} wiped · 0B saved</span>
+          <span>{audioPurgedCount} wiped · 0B</span>
         </div>
 
-        <div className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider sm:inline-flex ${activeMeta.pill}`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${activeMeta.dot}`} />
-          <span>{activeMeta.label}</span>
+        <div className={`hidden min-w-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider sm:inline-flex ${activeMeta.pill}`}>
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${activeMeta.dot}`} />
+          <span className="truncate">{activeMeta.label}</span>
         </div>
 
         <button
           type="button"
           onClick={() => setFullStage((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE7E1] bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-[#18181B] shadow-sm transition hover:bg-white active:scale-95"
+          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#EAE7E1] bg-white/90 px-2.5 py-1 text-[10px] font-semibold text-[#18181B] shadow-sm transition hover:bg-white active:scale-95"
           title={fullStage ? 'Return to compact view' : 'Expand Mochi to full screen'}
         >
           {fullStage ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-          <span>{fullStage ? 'Back to Tasks' : 'Full Stage'}</span>
+          <span>{fullStage ? 'Tasks' : 'Full Stage'}</span>
         </button>
       </div>
 
@@ -370,9 +374,49 @@ export function AmbientCapture({
         />
       </div>
 
+      {/* Subtle Keyboard & Privacy Affordance */}
+      <p className="relative z-10 mt-2 text-center text-[10px] font-medium text-[#A1A1AA]">
+        Enter to send · Space to pause mic · 0 bytes audio saved
+      </p>
+
+      {/* Latest "You said" transcript (shown even when no reply card was triggered) */}
+      {!assistantReply && lastTranscript && (
+        <div className="animate-slide-up relative z-10 mt-3 flex items-start justify-between gap-2 rounded-2xl border border-[#EAE7E1] bg-white/95 px-3.5 py-2.5 text-xs shadow-sm">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#71717A]">
+                You {lastTranscript.source === 'voice' ? 'said' : 'typed'}
+              </span>
+              <span className="rounded-full bg-[#FAF9F6] px-2 py-0.5 text-[10px] font-semibold text-[#52525B] ring-1 ring-[#EAE7E1]">
+                {lastTranscript.outcome}
+              </span>
+            </div>
+            <p className="mt-0.5 text-[#18181B]">&ldquo;{lastTranscript.text}&rdquo;</p>
+          </div>
+          {onDismissTranscript && (
+            <button
+              type="button"
+              onClick={onDismissTranscript}
+              className="rounded-full p-1 text-[#A1A1AA] hover:bg-zinc-100 hover:text-[#18181B]"
+              aria-label="Dismiss transcript"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Personal Assistant Reply Card */}
       {assistantReply && (
-        <div className="animate-slide-up mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+        <div className="animate-slide-up relative z-10 mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+          {assistantReply.question && (
+            <div className="mb-2.5 rounded-xl bg-white/80 px-3 py-1.5 text-[11px] text-[#52525B] ring-1 ring-emerald-100">
+              <span className="mr-1.5 text-[9px] font-bold uppercase tracking-wider text-[#71717A]">
+                You {lastTranscript?.source === 'voice' ? 'said' : 'asked'}
+              </span>
+              <span className="font-medium text-[#18181B]">&ldquo;{assistantReply.question}&rdquo;</span>
+            </div>
+          )}
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">

@@ -48,13 +48,13 @@ export function PrismStream({ utterances, onRescue }: Props) {
           <div className="min-w-0">
             <div className="text-xs font-semibold text-[#18181B]">
               {utterances.length === 0
-                ? 'Activity & Privacy Filter'
-                : `Handled ${utterances.length} moment${utterances.length === 1 ? '' : 's'} quietly`}
+                ? 'Recent Activity'
+                : `Recent Activity · ${utterances.length} moment${utterances.length === 1 ? '' : 's'}`}
             </div>
             <div className="truncate text-[11px] text-[#71717A]">
               {utterances.length === 0
-                ? 'Audio is wiped right after transcription · 0 bytes saved'
-                : `${keptCount} kept${noteCount > 0 ? ` · ${noteCount} note` : ''}${silentCount > 0 ? ` · ${silentCount} silent` : ''} · ${chatterCount} chat ignored · ${fillerCount} filler filtered · 0B saved`}
+                ? 'Everything you say appears here · 0 bytes audio saved'
+                : `${keptCount} kept${noteCount > 0 ? ` · ${noteCount} note` : ''}${silentCount > 0 ? ` · ${silentCount} quiet` : ''} · ${chatterCount + fillerCount} skipped · 0B saved`}
             </div>
           </div>
         </div>

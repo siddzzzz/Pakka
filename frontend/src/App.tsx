@@ -94,6 +94,7 @@ export default function App() {
     }
   }, [])
   const [assistantReply, setAssistantReply] = useState<AssistantReply | null>(null)
+  const [lastTranscript, setLastTranscript] = useState<{ text: string; outcome: string; source: 'voice' | 'text' } | null>(null)
   const [resolvingId, setResolvingId] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; tone: 'emerald' | 'amber' | 'coral' | 'neutral' } | null>(null)
   const [wsConnected, setWsConnected] = useState(false)
@@ -205,6 +206,12 @@ export default function App() {
         if (res.default) setSelectedLang(res.default)
       })
       .catch(() => {})
+    try {
+      const savedVoice = window.localStorage.getItem('pakka_bulbul_voice')
+      if (savedVoice) api.setVoicePreference(savedVoice).catch(() => {})
+    } catch {
+      // ignore
+    }
     refreshAll(true)
 
     return () => {
@@ -414,6 +421,23 @@ export default function App() {
                 if (res.ignored || !res.utterance) return
                 const c = res.utterance.classification
                 const colEv = res.events_emitted.find((e) => e.type === 'COLLISION_DETECTED')
+                setLastTranscript({
+                  text: res.utterance.transcript_text,
+                  source: 'voice',
+                  outcome: res.assistant_reply
+                    ? 'Answered'
+                    : colEv
+                      ? 'Overlap spotted'
+                      : c === 'chatter'
+                        ? 'Chat skipped'
+                        : c === 'filler'
+                          ? 'Filler skipped'
+                          : c === 'note'
+                            ? 'Saved note'
+                            : res.events_emitted.some((e) => e.type === 'RESCHEDULED')
+                              ? 'Rescheduled'
+                              : `Added ${res.commitments.length}`,
+                })
                 if (res.assistant_reply) {
                   setAssistantReply(res.assistant_reply)
                   if (res.assistant_reply.audio_base64) {
@@ -441,7 +465,13 @@ export default function App() {
                 }
                 refreshAll()
               })
-              .catch((err) => notify(`Couldn't process clip: ${err.message}`, 'coral'))
+              .catch((err) => {
+                const raw = err instanceof Error ? err.message : ''
+                const friendly = /500|502|503|504|failed to fetch|network/i.test(raw)
+                  ? 'Server is waking up or busy right now — tap Demo to explore, or try speaking again shortly.'
+                  : `Couldn't process that clip — please try again.`
+                notify(friendly, 'amber')
+              })
           }
         }
       }
@@ -474,6 +504,23 @@ export default function App() {
       }
       const c = res.utterance.classification
       const colEv = res.events_emitted.find((e) => e.type === 'COLLISION_DETECTED')
+      setLastTranscript({
+        text: res.utterance.transcript_text || text,
+        source: 'text',
+        outcome: res.assistant_reply
+          ? 'Answered'
+          : colEv
+            ? 'Overlap spotted'
+            : c === 'chatter'
+              ? 'Chat skipped'
+              : c === 'filler'
+                ? 'Filler skipped'
+                : c === 'note'
+                  ? 'Saved note'
+                  : res.events_emitted.some((e) => e.type === 'RESCHEDULED')
+                    ? 'Rescheduled'
+                    : `Added ${res.commitments.length}`,
+      })
       if (res.assistant_reply) {
         setAssistantReply(res.assistant_reply)
         if (res.assistant_reply.audio_base64) {
@@ -503,7 +550,11 @@ export default function App() {
       }
       await refreshAll()
     } catch (err) {
-      notify(`Something went wrong: ${err instanceof Error ? err.message : 'error'}`, 'coral')
+      const raw = err instanceof Error ? err.message : ''
+      const friendly = /500|502|503|504|failed to fetch|network/i.test(raw)
+        ? 'Server is waking up or busy right now — tap Demo to explore instantly, or retry in a moment.'
+        : 'Couldn’t process that just now — please try again.'
+      notify(friendly, 'amber')
     } finally {
       setBusy(false)
     }
@@ -860,8 +911,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Spacious Centered Mobile-First Content */}
-      <main className="mx-auto max-w-3xl px-4 pb-28 pt-5 sm:px-6 md:pb-12">
+      {/* Spacious Responsive Content (2-column workspace on desktop, single-column on mobile) */}
+      <main className="mx-auto max-w-6xl px-4 pb-28 pt-5 sm:px-6 md:pb-12">
         {backendStatus === 'waking' && (
           <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950">
             <span>
@@ -882,72 +933,78 @@ export default function App() {
           </div>
         )}
         {activeTab === 'live' && (
-          <div className="space-y-5">
-            <AmbientCapture
-              micState={micState}
-              onToggleMic={handleToggleMic}
-              onToggleMute={toggleMute}
-              audioPurgedCount={ledger.audio_purged_count}
-              onSendText={handleSendText}
-              onUploadDoc={handleUploadDoc}
-              busy={busy}
-              sttMode={sttMode}
-              onToggleSttMode={() =>
-                setSttMode((m) => (m === 'auto' ? 'dictate' : m === 'dictate' ? 'saaras' : 'auto'))
-              }
-              assistantReply={assistantReply}
-              onDismissReply={() => setAssistantReply(null)}
-              onSpeakReply={handleSpeakReply}
-              onContactSaved={async (name, phone) => {
-                await api.saveContact({ name, phone })
-                notify(`Saved ${name} (${phone}) — tap Call anytime!`, 'emerald')
-                if (assistantReply?.question) {
-                  const re = await api.ingestText(assistantReply.question, selectedLang)
-                  if (re.assistant_reply) setAssistantReply(re.assistant_reply)
+          <div className="space-y-5 lg:grid lg:grid-cols-12 lg:items-start lg:gap-6 lg:space-y-0">
+            <div className="lg:sticky lg:top-20 lg:col-span-5">
+              <AmbientCapture
+                micState={micState}
+                onToggleMic={handleToggleMic}
+                onToggleMute={toggleMute}
+                audioPurgedCount={ledger.audio_purged_count}
+                onSendText={handleSendText}
+                onUploadDoc={handleUploadDoc}
+                busy={busy}
+                sttMode={sttMode}
+                onToggleSttMode={() =>
+                  setSttMode((m) => (m === 'auto' ? 'dictate' : m === 'dictate' ? 'saaras' : 'auto'))
                 }
-                refreshAll()
-              }}
-              mochiMood={mochiMood}
-              mochiMessage={mochiMessage}
-              collisionCount={ledger.collision_count}
-              pendingCount={ledger.outbound.length + ledger.inbound.length}
-              completedCount={ledger.completed.length}
-              notesCount={notes.length}
-              triageCount={morningTriage?.needs_triage ? morningTriage.today_count : 0}
-              onOpenTriage={() => setTriageOpen(true)}
-              onOpenCalendar={() => setActiveTab('calendar')}
-            />
+                assistantReply={assistantReply}
+                lastTranscript={lastTranscript}
+                onDismissTranscript={() => setLastTranscript(null)}
+                onDismissReply={() => setAssistantReply(null)}
+                onSpeakReply={handleSpeakReply}
+                onContactSaved={async (name, phone) => {
+                  await api.saveContact({ name, phone })
+                  notify(`Saved ${name} (${phone}) — tap Call anytime!`, 'emerald')
+                  if (assistantReply?.question) {
+                    const re = await api.ingestText(assistantReply.question, selectedLang)
+                    if (re.assistant_reply) setAssistantReply(re.assistant_reply)
+                  }
+                  refreshAll()
+                }}
+                mochiMood={mochiMood}
+                mochiMessage={mochiMessage}
+                collisionCount={ledger.collision_count}
+                pendingCount={ledger.outbound.length + ledger.inbound.length}
+                completedCount={ledger.completed.length}
+                notesCount={notes.length}
+                triageCount={morningTriage?.needs_triage ? morningTriage.today_count : 0}
+                onOpenTriage={() => setTriageOpen(true)}
+                onOpenCalendar={() => setActiveTab('calendar')}
+              />
+            </div>
 
-            <PromiseLedger
-              outbound={ledger.outbound}
-              inbound={ledger.inbound}
-              softMaybe={ledger.soft_maybe}
-              completed={ledger.completed}
-              languages={languages}
-              selectedLang={selectedLang}
-              onConfirm={handleConfirm}
-              onComplete={handleComplete}
-              onDefer={handleDefer}
-              onTranslate={handleTranslate}
-              onOpenCircuitBreaker={(c) => setCircuitTarget(c)}
-              onVerify={handleVerify}
-              onStartFocus={(c) => setFocusTarget(c)}
-              onSharePact={(c) => setPactTarget(c)}
-              onDelete={handleDeleteCommitment}
-              onRefresh={() => refreshAll()}
-              onNotify={notify}
-              nowDate={nowDate}
-            />
+            <div className="space-y-5 lg:col-span-7">
+              <PromiseLedger
+                outbound={ledger.outbound}
+                inbound={ledger.inbound}
+                softMaybe={ledger.soft_maybe}
+                completed={ledger.completed}
+                languages={languages}
+                selectedLang={selectedLang}
+                onConfirm={handleConfirm}
+                onComplete={handleComplete}
+                onDefer={handleDefer}
+                onTranslate={handleTranslate}
+                onOpenCircuitBreaker={(c) => setCircuitTarget(c)}
+                onVerify={handleVerify}
+                onStartFocus={(c) => setFocusTarget(c)}
+                onSharePact={(c) => setPactTarget(c)}
+                onDelete={handleDeleteCommitment}
+                onRefresh={() => refreshAll()}
+                onNotify={notify}
+                nowDate={nowDate}
+              />
 
-            <SavedNotes
-              notes={notes}
-              onDelete={async (id) => {
-                await api.deleteNote(id)
-                refreshAll()
-              }}
-            />
+              <SavedNotes
+                notes={notes}
+                onDelete={async (id) => {
+                  await api.deleteNote(id)
+                  refreshAll()
+                }}
+              />
 
-            <PrismStream utterances={ledger.recent_utterances} onRescue={handleRescue} />
+              <PrismStream utterances={ledger.recent_utterances} onRescue={handleRescue} />
+            </div>
           </div>
         )}
 
