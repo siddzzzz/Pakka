@@ -55,10 +55,9 @@ def evaluate_sincerity(quote: str, context: str = "") -> Dict[str, Any]:
     Returns calibrated probabilities for [hard_commitment, soft_maybe, polite_filler].
     """
     t0 = time.perf_counter()
-    client = get_sarvam_client()
-    state = {"quote": quote, "surrounding_context": context or quote}
-
     try:
+        client = get_sarvam_client()
+        state = {"quote": quote, "surrounding_context": context or quote}
         resp = client.decisions.create(
             model=settings.sarvam_prism_model,
             state=state,
@@ -126,7 +125,6 @@ def evaluate_deferral_risk(title: str, deferral_count: int, quote: str) -> Dict[
     Distinguishes procrastination loops from legitimate reschedules.
     """
     t0 = time.perf_counter()
-    client = get_sarvam_client()
     state = {
         "task_title": title,
         "deferral_count": deferral_count,
@@ -134,6 +132,7 @@ def evaluate_deferral_risk(title: str, deferral_count: int, quote: str) -> Dict[
     }
 
     try:
+        client = get_sarvam_client()
         resp = client.decisions.create(
             model=settings.sarvam_prism_model,
             state=state,
@@ -169,7 +168,7 @@ def evaluate_deferral_risk(title: str, deferral_count: int, quote: str) -> Dict[
             "legitimate_reschedule": probs["legitimate_reschedule"],
             "trigger_circuit_breaker": trigger,
         }
-    except UPSTREAM_ERRORS as exc:
+    except (*UPSTREAM_ERRORS, RuntimeError) as exc:
         latency = int((time.perf_counter() - t0) * 1000)
         log_telemetry("sarvam_prism", settings.sarvam_prism_model, "deferral_risk_gate", latency, "degraded", str(exc))
         loop_prob = 0.78 if deferral_count >= 2 else 0.35
