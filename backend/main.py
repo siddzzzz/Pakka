@@ -340,8 +340,25 @@ async def reset_dev_clock(db: Session = Depends(get_db)):
     return status
 
 
-@app.get("/api/health")
-def health(db: Session = Depends(get_db)):
+@app.api_route("/", methods=["GET", "HEAD"])
+def root_ping(request: Request):
+    if request.method == "HEAD":
+        return Response(status_code=200)
+    return {"status": "ok", "app": "pakka", "health": "/api/health", "docs": "/docs"}
+
+
+@app.api_route("/health", methods=["GET", "HEAD"])
+@app.api_route("/ping", methods=["GET", "HEAD"])
+def lightweight_ping(request: Request):
+    if request.method == "HEAD":
+        return Response(status_code=200)
+    return {"status": "ok", "app": "pakka"}
+
+
+@app.api_route("/api/health", methods=["GET", "HEAD"])
+def health(request: Request, db: Session = Depends(get_db)):
+    if request.method == "HEAD":
+        return Response(status_code=200)
     tel = get_telemetry_summary(db)
     return {
         "status": "ok",

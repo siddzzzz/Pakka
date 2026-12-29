@@ -352,6 +352,13 @@ class TestExecutionAndV2Features(unittest.TestCase):
             self.assertTrue(p2.json()["cached"])
             self.assertEqual(mock_tts.call_count, 1)
 
+    def test_uptime_robot_get_and_head_ping_routes(self) -> None:
+        for path in ("/", "/health", "/ping", "/api/health"):
+            g = self.client.get(path)
+            self.assertEqual(g.status_code, 200, f"GET {path} failed: {g.status_code}")
+            h = self.client.head(path)
+            self.assertEqual(h.status_code, 200, f"HEAD {path} failed: {h.status_code}")
+
 
 if __name__ == "__main__":
     unittest.main()
